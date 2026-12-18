@@ -38,7 +38,13 @@ class OpenApiConfiguration {
                     addError(operation.getResponses(), "403", "Role or ownership check failed");
                     addError(operation.getResponses(), "404", "Resource not found within the caller's scope");
                     addError(operation.getResponses(), "409", "The operation conflicts with current state");
-                    addError(operation.getResponses(), "503", "Bearer authentication is temporarily unavailable");
+                    addError(operation.getResponses(), "503", "Authentication or a required service is temporarily unavailable");
+                }
+                if ("/api/assistance-requests/extract".equals(path)) {
+                    addError(operation.getResponses(), "422", "Use a direct description of assistance needs");
+                    addError(operation.getResponses(), "429", "Extraction limit reached or provider throttled");
+                    addError(operation.getResponses(), "502", "Provider returned an invalid draft");
+                    addError(operation.getResponses(), "504", "Extraction timed out");
                 }
                 addError(operation.getResponses(), "500", "Unexpected server error");
                 addRequestExample(path, operation);
@@ -55,6 +61,8 @@ class OpenApiConfiguration {
             case "/api/shelters", "/api/shelters/{id}" -> Map.of("name", "Shelter A", "location", "Shelter A",
                     "hasWater", true, "hasToilets", true, "wheelchairAccessible", false);
             case "/api/shelters/{shelterId}/inventory" -> Map.of("beds", 15, "blankets", 5);
+            case "/api/assistance-requests/extract" -> Map.of("description",
+                    "I found 25 homeless people near New Delhi Railway Station, including 5 elderly people and 2 wheelchair users.");
             case "/api/assistance-requests" -> Map.of("location", "Winter outreach site", "totalPeople", 25,
                     "elderlyCount", 5, "wheelchairUsers", 2);
             case "/api/resource-transfers/{transferId}/accept-outgoing" -> Map.of("transportationAvailable", true);

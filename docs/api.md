@@ -53,6 +53,7 @@ All routes use JSON. Actor IDs come from the authenticated principal. The API ha
 | GET `/api/shelters/{shelterId}/inventory` | Assigned coordinator | 200 current inventory and commitments |
 | PUT `/api/shelters/{shelterId}/inventory` | Assigned coordinator | 200 updated bed and blanket totals |
 | POST `/api/assistance-requests` | Outreach worker | 201 created request |
+| POST `/api/assistance-requests/extract` | Outreach worker | 200 review-only assistance draft |
 | GET `/api/assistance-requests` | Outreach worker | 200 caller’s requests |
 | GET `/api/assistance-requests/{id}` | Owning outreach worker | 200 request |
 | POST `/api/assistance-requests/{requestId}/plans` | Owning outreach worker | 201 generated proposal with projection, or replacement for a proposed plan |
@@ -101,6 +102,43 @@ The shelter and inventory update routes use the same bodies as their creation ro
 ```
 
 401 means invalid login or Bearer authentication. 403 means the role or ownership check failed. Requests and plans owned by someone else can return 404 so the API does not disclose their existence. 409 means duplicate resources or a business conflict such as insufficient stock or an illegal transition. A throttled login returns 429 with `Retry-After`. If the database role lookup for a valid Bearer token is unavailable, authentication fails closed with `503 AUTHENTICATION_UNAVAILABLE`. Unexpected failures return a generic 500.
+
+### Assistance extraction draft
+
+`POST /api/assistance-requests/extract` requires a Bearer JWT with the current `OUTREACH_WORKER` role. Send one nonblank description of at most 2,000 characters. Use aggregate counts and a public site description. Omit names, private contact information and medical or case details.
+
+```json
+{"description":"I found 25 homeless people near New Delhi Railway Station, including 5 elderly people and 2 wheelchair users."}
+```
+
+```json
+{
+  "totalPeople": 25,
+  "elderlyCount": 5,
+  "wheelchairUsers": 2,
+  "location": "New Delhi Railway Station",
+  "missingFields": [],
+  "clarifications": [],
+  "requiresReview": true,
+  "provider": "MOCK"
+}
+```
+
+The response is a transient draft and includes `Cache-Control: no-store`. `MOCK` indicates deterministic local simulation. `BEDROCK` indicates the real adapter. Absent or unusable values are null. An explicit zero subgroup count stays zero. `missingFields` lists each field that needs input. `clarifications` contains objects such as `{"field":"wheelchairUsers","code":"MISSING"}`. Other codes are `AMBIGUOUS`, `OUT_OF_RANGE`, `EXCEEDS_TOTAL`, and `UNVERIFIED`. Each subgroup is checked against the total independently. The extraction ceiling is 1,000,000 people. The manual API keeps its existing validation.
+
+Confirm and edit the draft first. Use the location endpoints to obtain and verify a geographic point if needed. Submit the reviewed and verified information separately to `POST /api/assistance-requests`. Extraction creates no request, plan, reservation, or transfer. Manual entry stays available when extraction is unavailable.
+
+| Status | Extraction error |
+| --- | --- |
+| 400 | Missing, blank, oversized or invalid input |
+| 401 / 403 | Missing or invalid JWT / current role is forbidden |
+| 422 | `AI_UNTRUSTED_INPUT` for recognizable instructions in the description |
+| 429 | `AI_RATE_LIMITED` with `Retry-After`, or upstream `AI_THROTTLED` |
+| 502 | `AI_INVALID_RESPONSE` for malformed, incomplete or unsupported model output |
+| 503 | `AI_CONFIGURATION_ERROR` for unavailable model or access, or `AI_UNAVAILABLE` for a provider failure |
+| 504 | `AI_TIMEOUT` |
+
+See the [Bedrock configuration and opt-in smoke procedure](bedrock-smoke.md).
 
 ### Verified locations and routing
 

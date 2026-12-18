@@ -2,6 +2,7 @@ package com.mani.sheltertrust.web;
 
 import com.mani.sheltertrust.dto.response.ApiError;
 import com.mani.sheltertrust.location.LocationFailure;
+import com.mani.sheltertrust.extraction.ExtractionFailure;
 import com.mani.sheltertrust.security.LoginRateLimiter;
 import com.mani.sheltertrust.dto.response.ApiError.FieldViolation;
 import com.mani.sheltertrust.exception.DuplicateResourceException;
@@ -112,6 +113,22 @@ public class GlobalExceptionHandler {
             case LOCATION_DISABLED, LOCATION_UNAVAILABLE -> HttpStatus.SERVICE_UNAVAILABLE;
         };
         return error(status, failure.kind().name(), failure.getMessage(), request);
+    }
+
+    @ExceptionHandler(ExtractionFailure.class)
+    ResponseEntity<ApiError> extraction(ExtractionFailure failure, HttpServletRequest request) {
+        HttpStatus status = switch (failure.kind()) {
+            case AI_UNTRUSTED_INPUT -> HttpStatus.valueOf(422);
+            case AI_INVALID_RESPONSE -> HttpStatus.BAD_GATEWAY;
+            case AI_RATE_LIMITED, AI_THROTTLED -> HttpStatus.TOO_MANY_REQUESTS;
+            case AI_CONFIGURATION_ERROR, AI_UNAVAILABLE -> HttpStatus.SERVICE_UNAVAILABLE;
+            case AI_TIMEOUT -> HttpStatus.GATEWAY_TIMEOUT;
+        };
+        var response = ResponseEntity.status(status);
+        if (failure.retryAfterSeconds() != null) {
+            response.header("Retry-After", Long.toString(failure.retryAfterSeconds()));
+        }
+        return response.body(ApiError.of(status, failure.kind().name(), failure.getMessage(), request));
     }
 
     @ExceptionHandler(Exception.class)

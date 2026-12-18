@@ -1,13 +1,18 @@
 package com.mani.sheltertrust.web;
 
+import com.mani.sheltertrust.dto.request.AssistanceExtractionRequest;
 import com.mani.sheltertrust.dto.request.CreateAssistanceRequest;
 import com.mani.sheltertrust.dto.request.RequestLocationUpdate;
 import com.mani.sheltertrust.dto.response.AssistanceRequestResponse;
+import com.mani.sheltertrust.dto.response.AssistanceExtractionDraft;
+import com.mani.sheltertrust.extraction.AssistanceExtractionService;
 import com.mani.sheltertrust.service.AssistanceRequestService;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
@@ -22,8 +27,18 @@ import java.util.UUID;
 public class AssistanceRequestController {
     private final AssistanceRequestService requests;
 
-    public AssistanceRequestController(AssistanceRequestService requests) {
+    private final AssistanceExtractionService extraction;
+
+    public AssistanceRequestController(AssistanceRequestService requests, AssistanceExtractionService extraction) {
         this.requests = requests;
+        this.extraction = extraction;
+    }
+
+    @PostMapping("/extract")
+    public ResponseEntity<AssistanceExtractionDraft> extract(@AuthenticationPrincipal Jwt principal,
+                                                             @Valid @RequestBody AssistanceExtractionRequest request) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(extraction.extract(Actor.id(principal), request.description()));
     }
 
     @PostMapping
