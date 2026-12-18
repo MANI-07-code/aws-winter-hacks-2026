@@ -1,0 +1,195 @@
+import { fireEvent, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { AxiosError } from 'axios'
+import type { AxiosAdapter, InternalAxiosRequestConfig } from 'axios'
+import { useState } from 'react'
+import { MemoryRouter } from 'react-router-dom'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { App } from '../App'
+import { AuthProvider } from '../context/Auth'
+import { api, http, problem } from '../api/client'
+import { emptyLocation, LocationPicker } from '../components/LocationPicker'
+import { checkCounts, draftCounts, NewRequest } from '../pages/outreach/NewRequest'
+import { PlanContent } from '../pages/outreach/Plan'
+import { coverage, distanceLabel, transferAction } from '../utils/domain'
+import type { Extraction, PlanDetails, Profile, Projection, Transfer } from '../types/api'
+
+const originalAdapter = http.defaults.adapter
+const worker: Profile = { id: 'worker', email: 'worker@example.test', displayName: 'Outreach team', role: 'OUTREACH_WORKER' }
+const extraction: Extraction = {
+  totalPeople: 13, elderlyCount: 0, wheelchairUsers: null, location: 'Community hall',
+  missingFields: ['wheelchairUsers'], clarifications: [{ field: 'wheelchairUsers', code: 'MISSING' }],
+  provider: 'MOCK', requiresReview: true,
+}
+const projection: Projection = {
+  assistanceRequestId: 'request', allocationPlanId: 'plan', status: 'APPROVED', totalPeople: 25, baselinePeople: 15,
+  projectedAccommodatedPeople: 25, additionalAccommodatedPeople: 10, unmetDemand: 0, unmetWheelchairRequirements: 0,
+  accommodationCoveragePercent: 100, allocations: [{ shelterId: 'a', shelterName: 'Demo recipient', people: 15, wheelchairUsers: 0, distanceKm: null }],
+  transfers: [{ donorId: 'b', donorName: 'Demo donor', recipientId: 'a', recipientName: 'Demo recipient', blankets: 10, status: 'IN_TRANSIT' }],
+  distanceSource: 'AWS_ROAD', distanceAttributionUrl: null,
+}
+const transit: Transfer = {
+  transferId: 't', donorId: 'b', recipientId: 'a', blankets: 10, status: 'IN_TRANSIT', transportationConfirmed: true,
+  donorAcceptedAt: '2026-12-01T00:00:00Z', recipientAcceptedAt: '2026-12-01T00:00:00Z',
+}
+const plan: PlanDetails = {
+  projection, workflow: { planId: 'plan', status: 'APPROVED', confirmedAt: null, allocations: [], transfers: [transit], pendingApprovals: [] },
+  physicallyBackedAccommodation: 15, pendingAccommodation: 10, currentTotalPeople: 24,
+  currentWheelchairUsers: 2, proposalDemandEstimated: false, routingInputsCurrent: true,
+}
+const response = (config: InternalAxiosRequestConfig, data: unknown, status = 200, headers = {}) =>
+  ({ config, data, status, statusText: String(status), headers })
+const unauthorized = (config: InternalAxiosRequestConfig) =>
+  new AxiosError('Unauthorized', 'ERR_BAD_REQUEST', config, undefined, response(config, {}, 401))
+
+afterEach(() => { http.defaults.adapter = originalAdapter; vi.restoreAllMocks() })
+
+async function authenticate(user: ReturnType<typeof userEvent.setup>) {
+  await user.type(screen.getByLabelText('Email'), 'worker@example.test')
+  await user.type(screen.getByLabelText('Password'), 'test-password')
+  await user.click(screen.getByRole('button', { name: 'Sign in' }))
+}
+
+describe('Authentication and authorization', () => {
+  it('uses the role from the backend and sends the bearer token on protected calls', async () => {
+    const user = userEvent.setup()
+    const observed: Array<unknown> = []
+    http.defaults.adapter = (async config => {
+      if (config.url === '/auth/login') return response(config, { accessToken: 'demo-token', expiresAt: new Date(Date.now() + 60_000).toISOString(), role: 'COORDINATOR' })
+      if (config.url === '/auth/me' || config.url === '/assistance-requests') observed.push(config.headers.get('Authorization'))
+      return response(config, config.url === '/auth/me' ? worker : [])
+    }) satisfies AxiosAdapter
+    render(<MemoryRouter initialEntries={['/coordinator/inventory']}><AuthProvider><App /></AuthProvider></MemoryRouter>)
+    expect(await screen.findByRole('heading', { name: 'Sign in to ShelterTrust' })).toBeVisible()
+    await authenticate(user)
+    expect(await screen.findByRole('heading', { name: 'Outreach dashboard' })).toBeVisible()
+    expect(await screen.findByText('No assistance requests yet')).toBeVisible()
+    expect(screen.queryByRole('link', { name: 'Inventory' })).not.toBeInTheDocument()
+    expect(observed).toEqual(['Bearer demo-token', 'Bearer demo-token'])
+    await user.click(screen.getByRole('button', { name: 'Sign out' }))
+    expect(await screen.findByRole('heading', { name: 'Sign in to ShelterTrust' })).toBeVisible()
+    expect(sessionStorage.length + localStorage.length).toBe(0)
+  })
+
+  it('clears the session when a protected API call responds 401', async () => {
+    const user = userEvent.setup()
+    http.defaults.adapter = async config => {
+      if (config.url === '/auth/login') return response(config, { accessToken: 'limited', expiresAt: new Date(Date.now() + 60_000).toISOString() })
+      if (config.url === '/auth/me') return response(config, worker)
+      if (config.url === '/shelters') throw unauthorized(config)
+      return response(config, [])
+    }
+    render(<MemoryRouter><AuthProvider><App /></AuthProvider></MemoryRouter>)
+    await screen.findByRole('heading', { name: 'Sign in to ShelterTrust' })
+    await authenticate(user)
+    await screen.findByRole('heading', { name: 'Outreach dashboard' })
+    await user.click(screen.getByRole('link', { name: 'Shelter options' }))
+    expect(await screen.findByText('Your session expired. Sign in to continue.')).toBeVisible()
+  })
+})
+
+describe('Worker request', () => {
+  it('validates each subgroup independently and preserves explicit zero', () => {
+    expect(checkCounts({ totalPeople: '4', elderlyCount: '4', wheelchairUsers: '4' })).toEqual({
+      totalPeople: 4, elderlyCount: 4, wheelchairUsers: 4,
+    })
+    expect(checkCounts({ totalPeople: '4', elderlyCount: '5', wheelchairUsers: '0' })).toBeNull()
+    expect(checkCounts({ totalPeople: '4.5', elderlyCount: '0', wheelchairUsers: '0' })).toBeNull()
+    expect(checkCounts({ totalPeople: '4', elderlyCount: '', wheelchairUsers: '0' })).toBeNull()
+    expect(draftCounts(extraction)).toEqual({ totalPeople: '13', elderlyCount: '0', wheelchairUsers: '' })
+  })
+
+  it('keeps missing AI counts blank and requires manual review before submitting', async () => {
+    const extract = vi.spyOn(api, 'extract').mockResolvedValue(extraction)
+    const create = vi.spyOn(api, 'createRequest').mockResolvedValue({
+      id: 'new-request', totalPeople: 13, elderlyCount: 0, wheelchairUsers: 1, location: 'Community hall',
+      latitude: null, longitude: null, additionalNotes: null, availableVehicles: null, createdAt: '2026-12-01T00:00:00Z',
+    })
+    const user = userEvent.setup()
+    render(<MemoryRouter><NewRequest /></MemoryRouter>)
+    await user.click(screen.getByRole('button', { name: 'AI-assisted entry' }))
+    await user.type(screen.getByLabelText('Assistance description'), '13 people near Community hall')
+    await user.click(screen.getByRole('button', { name: 'Extract assistance details' }))
+    expect(await screen.findByText('Simulated extraction')).toBeVisible()
+    expect(screen.getByLabelText('Elderly people')).toHaveValue(0)
+    expect(screen.getByLabelText('Wheelchair users')).toHaveValue(null)
+    expect(extract).toHaveBeenCalledOnce()
+    expect(create).not.toHaveBeenCalled()
+    await user.type(screen.getByLabelText('Wheelchair users'), '1')
+    await user.click(screen.getByRole('button', { name: 'Create assistance request' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('Review and confirm')
+    await user.click(screen.getByLabelText('I reviewed and confirm these assistance details.'))
+    await user.click(screen.getByRole('button', { name: 'Create assistance request' }))
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ wheelchairUsers: 1, elderlyCount: 0, location: 'Community hall' }))
+  })
+
+  it('does not verify a geocoding candidate until explicitly selected and clears verification on an edit', async () => {
+    vi.spyOn(api, 'geocode').mockResolvedValue({ attributionUrl: 'https://example.org', candidates: [
+      { formattedAddress: 'Central hall east', latitude: 28.3, longitude: 77.1, placeId: 'place' },
+    ] })
+    function Example() {
+      const [value, setValue] = useState(emptyLocation)
+      return <LocationPicker value={value} onChange={setValue} />
+    }
+    const user = userEvent.setup()
+    render(<Example />)
+    await user.type(screen.getByLabelText('Location or address'), 'Central hall')
+    await user.click(screen.getByRole('button', { name: 'Search address' }))
+    expect(await screen.findByRole('button', { name: 'Select Central hall east' })).toBeVisible()
+    expect(screen.getByText('Address only')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Select Central hall east' }))
+    expect(screen.getByText(/Verified coordinates/)).toBeVisible()
+    fireEvent.change(screen.getByLabelText('Location or address'), { target: { value: 'Central hall west' } })
+    expect(screen.getByText('Coordinates need verification')).toBeVisible()
+  })
+})
+
+describe('Plan and coordinator workflow', () => {
+  it('shows proposal-time coverage and distinguishes approved commitments from confirmed accommodation', () => {
+    const { rerender } = render(<PlanContent detail={plan} />)
+    expect(screen.getByText('60%')).toBeVisible()
+    expect(screen.getByText('100%')).toBeVisible()
+    expect(screen.getByText('40 percentage points')).toBeVisible()
+    expect(screen.getByText(/66.7% relative improvement/)).toBeVisible()
+    expect(screen.getByText(/Current request demand is 24/)).toBeVisible()
+    expect(screen.getByText('Distance unavailable')).toBeVisible()
+    const commitments = screen.getByRole('heading', { name: 'Accommodation commitments' }).closest('section')!
+    expect(within(commitments).getByText('15')).toBeVisible()
+    expect(within(commitments).getByText('10')).toBeVisible()
+    rerender(<PlanContent detail={{ ...plan, physicallyBackedAccommodation: 25, pendingAccommodation: 0,
+      workflow: { ...plan.workflow, status: 'CONFIRMED' } }} />)
+    expect(within(commitments).getByText('25')).toBeVisible()
+    expect(within(commitments).getByText('0')).toBeVisible()
+    expect(within(commitments).getByText(/All commitments in this plan are resource-backed/)).toBeVisible()
+  })
+
+  it('handles a zero baseline and avoids a fabricated zero distance', () => {
+    expect(coverage({ ...projection, baselinePeople: 0 }).improvement).toBeNull()
+    expect(distanceLabel(null)).toBe('Distance unavailable')
+    expect(distanceLabel(0)).toBe('0 km')
+  })
+
+  it('permits only the appropriate shelter, plan and transfer-state action', () => {
+    const proposed: Transfer = { ...transit, status: 'PROPOSED', donorAcceptedAt: null, recipientAcceptedAt: null, transportationConfirmed: false }
+    expect(transferAction(proposed, 'PROPOSED', 'a')).toBe('accept-incoming')
+    expect(transferAction(proposed, 'PROPOSED', 'b')).toBe('accept-outgoing')
+    expect(transferAction(proposed, 'PROPOSED', 'elsewhere')).toBeNull()
+    expect(transferAction(transit, 'APPROVED', 'a')).toBe('deliver')
+    expect(transferAction(transit, 'APPROVED', 'b')).toBeNull()
+    expect(transferAction({ ...transit, status: 'INITIATED' }, 'APPROVED', 'b')).toBe('dispatch')
+    expect(transferAction({ ...transit, status: 'INITIATED' }, 'CONFIRMED', 'b')).toBeNull()
+    expect(transferAction({ ...transit, status: 'DELIVERED' }, 'CONFIRMED', 'a')).toBeNull()
+  })
+
+  it('reports rate limits, provider availability, and network failures without raw internal messages', () => {
+    const config = {} as InternalAxiosRequestConfig
+    expect(problem(new AxiosError('raw stack', 'ERR_BAD_REQUEST', config, undefined,
+      response(config, { code: 'AI_RATE_LIMITED', message: 'Limit reached.' }, 429, { 'retry-after': '12' }))).message)
+      .toBe('Limit reached. Try again in 12 seconds.')
+    expect(problem(new AxiosError('bad config', 'ERR_BAD_RESPONSE', config, undefined,
+      response(config, { code: 'LOCATION_DISABLED' }, 503))).message).toContain('simulated mode')
+    expect(problem(new AxiosError('raw network error')).message).toContain('Could not reach ShelterTrust')
+    expect(problem(new AxiosError('sensitive', 'ERR_BAD_RESPONSE', config, undefined, response(config, 'stack trace', 500))).message)
+      .not.toContain('stack trace')
+  })
+})

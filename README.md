@@ -15,6 +15,8 @@ Winter and the Festive Season
 ## Development Status
 The Spring Boot backend includes authenticated REST APIs and the allocation, approval, and transfer workflow. See the [API contract](docs/api.md) for setup, roles, endpoints, and Swagger.
 
+The React application is in [frontend/](frontend/README.md), with local setup, verification commands, and the demo walkthrough.
+
 ## Database write rules
 
 Limit write access to the backend application and authorized database operators. The service layer checks coordinator ownership and outreach worker roles.
