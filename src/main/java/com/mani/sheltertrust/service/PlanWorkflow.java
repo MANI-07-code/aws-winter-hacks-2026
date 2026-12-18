@@ -23,6 +23,7 @@ import jakarta.persistence.EntityManager;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -71,6 +72,23 @@ class PlanWorkflow {
         return plan;
     }
 
+    void requireAllocationCoordinator(UUID planId, UUID allocationId, UUID actorId) {
+        UUID shelterId = allocations.findShelterId(planId, allocationId)
+                .orElseThrow(() -> new ResourceNotFoundException("Allocation not found in this plan: " + allocationId));
+        shelters.requireCurrentCoordinator(shelterId, actorId);
+    }
+
+    void requireTransferCoordinator(UUID planId, UUID transferId, UUID actorId, boolean donor) {
+        UUID shelterId = (donor ? transfers.findDonorId(planId, transferId) : transfers.findRecipientId(planId, transferId))
+                .orElseThrow(() -> new ResourceNotFoundException("Transfer not found in this plan: " + transferId));
+        shelters.requireCurrentCoordinator(shelterId, actorId);
+    }
+
+    Work read(UUID planId) {
+        return read(plans.findById(planId)
+                .orElseThrow(() -> new ResourceNotFoundException("Allocation plan not found: " + planId)));
+    }
+
     Work load(UUID planId) {
         UUID requestId = plans.findRequestId(planId)
                 .orElseThrow(() -> new ResourceNotFoundException("Allocation plan not found: " + planId));
@@ -81,6 +99,24 @@ class PlanWorkflow {
         placements.forEach(entityManager::refresh);
         routes.forEach(entityManager::refresh);
         return new Work(request, plan, placements, routes);
+    }
+
+    Work read(AllocationPlan plan) {
+        return new Work(plan.getRequest(), plan, allocations.findAllByPlanIdOrderByShelterId(plan.getId()),
+                transfers.findAllByPlanIdOrderByDonorIdAscRecipientIdAsc(plan.getId()));
+    }
+
+    static AllocationCommitment allocationCommitment(Allocation row, PlanStatus status) {
+        boolean committed = status == PlanStatus.APPROVED || status == PlanStatus.CONFIRMED;
+        return new AllocationCommitment(row.getId(), row.getShelter().getId(), row.getPeople(),
+                row.getWheelchairUsers(), row.getApprovedAt(), row.getPendingBeds(),
+                committed ? row.getPeople() - row.getPendingBeds() : 0);
+    }
+
+    static TransferProgress transferProgress(ResourceTransfer row) {
+        return new TransferProgress(row.getId(), row.getDonor().getId(), row.getRecipient().getId(),
+                row.getBlankets(), row.getStatus(), row.getDonorAcceptedAt(), row.getRecipientAcceptedAt(),
+                row.getDonorAcceptedAt() != null);
     }
 
     // After request and plan locks, take shelter locks and then inventory locks in UUID order.
@@ -121,10 +157,6 @@ class PlanWorkflow {
                     .orElseThrow(() -> new ResourceNotFoundException("Transfer not found in this plan: " + id));
         }
 
-        boolean committed() {
-            return plan.getStatus() == PlanStatus.APPROVED || plan.getStatus() == PlanStatus.CONFIRMED;
-        }
-
         List<PendingApproval> pendingApprovals() {
             if (plan.getStatus() != PlanStatus.PROPOSED) {
                 return List.of();
@@ -163,18 +195,13 @@ class PlanWorkflow {
                 throw new InvalidBusinessOperationException("Inventory commitments are inconsistent");
             }
             plan.setStatus(PlanStatus.CONFIRMED);
-            plan.setConfirmedAt(Instant.now());
+            plan.setConfirmedAt(Instant.now().truncatedTo(ChronoUnit.MICROS));
         }
 
         PlanWorkflowResponse response() {
-            List<AllocationCommitment> commitments = allocations.stream().map(allocation ->
-                    new AllocationCommitment(allocation.getId(), allocation.getShelter().getId(), allocation.getPeople(),
-                            allocation.getWheelchairUsers(), allocation.getApprovedAt(), allocation.getPendingBeds(),
-                            committed() ? allocation.getPeople() - allocation.getPendingBeds() : 0)).toList();
-            List<TransferProgress> progress = transfers.stream().map(transfer ->
-                    new TransferProgress(transfer.getId(), transfer.getDonor().getId(), transfer.getRecipient().getId(),
-                            transfer.getBlankets(), transfer.getStatus(), transfer.getDonorAcceptedAt(),
-                            transfer.getRecipientAcceptedAt(), transfer.getDonorAcceptedAt() != null)).toList();
+            List<AllocationCommitment> commitments = allocations.stream()
+                    .map(allocation -> allocationCommitment(allocation, plan.getStatus())).toList();
+            List<TransferProgress> progress = transfers.stream().map(PlanWorkflow::transferProgress).toList();
             return new PlanWorkflowResponse(plan.getId(), plan.getStatus(), plan.getConfirmedAt(), commitments,
                     progress, pendingApprovals());
         }

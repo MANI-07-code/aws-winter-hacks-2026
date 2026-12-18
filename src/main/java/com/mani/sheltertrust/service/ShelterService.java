@@ -23,6 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -77,6 +78,21 @@ public class ShelterService {
         return ShelterResponse.from(findShelter(shelterId));
     }
 
+    public ShelterResponse getForCoordinator(UUID shelterId, UUID coordinatorId) {
+        Shelter shelter = findShelter(shelterId);
+        requireCurrentCoordinator(shelterId, coordinatorId);
+        return ShelterResponse.from(shelter);
+    }
+
+    public ShelterResponse getMine(UUID coordinatorId) {
+        return findCurrentShelter(coordinatorId).map(ShelterResponse::from)
+                .orElseThrow(() -> new ResourceNotFoundException("No shelter assigned"));
+    }
+
+    Optional<Shelter> findCurrentShelter(UUID coordinatorId) {
+        return shelters.findByCoordinatorAndRole(coordinatorId, Role.COORDINATOR);
+    }
+
     public List<@Valid ShelterResponse> listShelters() {
         return shelters.findAll().stream().map(ShelterResponse::from).toList();
     }
@@ -114,6 +130,13 @@ public class ShelterService {
 
     void requireCurrentCoordinator(UUID shelterId, UUID actorId) {
         if (!isCurrentCoordinator(shelterId, actorId)) {
+            throw new UnauthorizedOperationException("Only the assigned coordinator can manage this shelter");
+        }
+    }
+
+    // The workflow already holds the shelter lock. Keep the actor's role stable through commit.
+    void lockAndRequireCurrentCoordinator(UUID shelterId, UUID actorId) {
+        if (shelters.lockCurrentCoordinatorRole(shelterId, actorId).filter(Role.COORDINATOR.name()::equals).isEmpty()) {
             throw new UnauthorizedOperationException("Only the assigned coordinator can manage this shelter");
         }
     }

@@ -2,6 +2,8 @@ package com.mani.sheltertrust.service;
 
 import com.mani.sheltertrust.dto.request.ShelterInventoryRequest;
 import com.mani.sheltertrust.dto.response.ShelterInventoryResponse;
+import com.mani.sheltertrust.dto.response.ShelterAvailabilityResponse;
+import com.mani.sheltertrust.repositories.ShelterInventoryRepository.PlanningStock;
 import com.mani.sheltertrust.entities.Shelter;
 import com.mani.sheltertrust.entities.ShelterInventory;
 import com.mani.sheltertrust.enums.TransferStatus;
@@ -18,6 +20,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 
+import java.util.Comparator;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
@@ -65,6 +69,27 @@ public class ShelterInventoryService {
         return inventories.findById(shelterId)
                 .map(ShelterInventoryResponse::from)
                 .orElseThrow(() -> inventoryNotFound(shelterId));
+    }
+
+    public ShelterInventoryResponse getForCoordinator(UUID shelterId, UUID coordinatorId) {
+        shelters.requireCurrentCoordinator(shelterId, coordinatorId);
+        return getInventory(shelterId);
+    }
+
+    public List<ShelterAvailabilityResponse> listEligibleAvailability() {
+        return inventories.findPlanningStock().stream().filter(stock -> stock.getHasWater() && stock.getHasToilets())
+                .map(stock -> {
+                    ShelterInventory counts = stockCounts(stock);
+                    return new ShelterAvailabilityResponse(stock.getShelterId(), stock.getShelterName(),
+                            stock.getLocation(), stock.getWheelchairAccessible(), counts.getAvailableBeds(),
+                            counts.getAvailableBlankets(), counts.getUsableCapacity());
+                }).sorted(Comparator.comparing(ShelterAvailabilityResponse::name)
+                        .thenComparing(ShelterAvailabilityResponse::shelterId)).toList();
+    }
+
+    static ShelterInventory stockCounts(PlanningStock stock) {
+        return new ShelterInventory(stock.getShelterId(), null, stock.getBeds(), stock.getBlankets(),
+                stock.getReservedBeds(), stock.getPendingBeds(), stock.getOutgoingHeld(), null);
     }
 
     @Transactional

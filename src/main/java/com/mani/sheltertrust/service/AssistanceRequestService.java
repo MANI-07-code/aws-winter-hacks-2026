@@ -63,6 +63,11 @@ public class AssistanceRequestService {
                 .orElseThrow(() -> new ResourceNotFoundException("Assistance request not found: " + requestId));
     }
 
+    public AssistanceRequestResponse getOwnRequest(UUID requestId, UUID workerId) {
+        return requests.findByIdAndWorkerId(requestId, workerId).map(AssistanceRequestResponse::from)
+                .orElseThrow(() -> new ResourceNotFoundException("Assistance request not found"));
+    }
+
     public List<@Valid AssistanceRequestResponse> listRequests() {
         return requests.findAll().stream().map(AssistanceRequestResponse::from).toList();
     }

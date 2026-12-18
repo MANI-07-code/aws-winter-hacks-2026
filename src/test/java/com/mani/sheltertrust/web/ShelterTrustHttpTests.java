@@ -1,0 +1,700 @@
+package com.mani.sheltertrust.web;
+
+import com.mani.sheltertrust.dto.request.CreateAppUserRequest;
+import com.mani.sheltertrust.enums.Role;
+import com.mani.sheltertrust.exception.DuplicateResourceException;
+import com.mani.sheltertrust.repositories.AppUsersRepository;
+import com.mani.sheltertrust.service.AppUsersService;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jwt.JwsHeader;
+import org.springframework.security.oauth2.jwt.JwtClaimsSet;
+import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
+import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+import javax.crypto.spec.SecretKeySpec;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpHeaders;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.security.SecureRandom;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.doThrow;
+
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = {"springdoc.api-docs.enabled=true", "springdoc.swagger-ui.enabled=true",
+                "sheltertrust.security.login-account-limit=5", "sheltertrust.security.login-source-limit=30",
+                "sheltertrust.security.login-window-seconds=600"})
+class ShelterTrustHttpTests {
+    private static final String ISSUER = "sheltertrust-http-test";
+    private static final byte[] KEY = new SecureRandom().generateSeed(32);
+    private static final String AUTH = "/api/auth";
+    private static final String REQUESTS = "/api/assistance-requests";
+    private static final String SHELTERS = "/api/shelters";
+
+    @LocalServerPort private int port;
+    @Autowired private AppUsersService accounts;
+    @MockitoSpyBean private AppUsersRepository appUsers;
+    @Autowired private JdbcTemplate jdbc;
+    @Autowired private ObjectMapper json;
+    @Autowired private PlatformTransactionManager transactions;
+
+    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+    private final List<UUID> fixtureUsers = new ArrayList<>();
+
+    @DynamicPropertySource
+    static void securityProperties(DynamicPropertyRegistry registry) {
+        registry.add("sheltertrust.security.jwt-secret", () -> Base64.getEncoder().encodeToString(KEY));
+        registry.add("sheltertrust.security.jwt-issuer", () -> ISSUER);
+    }
+
+    @AfterEach
+    void removeOnlyThisTestsFixtures() {
+        new TransactionTemplate(transactions).executeWithoutResult(status -> {
+            for (UUID user : fixtureUsers) {
+                jdbc.update("""
+                        delete from resource_transfer where plan_id in (
+                            select p.id from allocation_plan p join assistance_request r on r.id=p.request_id where r.worker_id=?
+                        )
+                        """, user);
+                jdbc.update("""
+                        delete from allocation where plan_id in (
+                            select p.id from allocation_plan p join assistance_request r on r.id=p.request_id where r.worker_id=?
+                        )
+                        """, user);
+                jdbc.update("""
+                        delete from allocation_plan where request_id in (select id from assistance_request where worker_id=?)
+                        """, user);
+                jdbc.update("delete from assistance_request where worker_id=?", user);
+            }
+            for (UUID user : fixtureUsers) {
+                jdbc.update("delete from shelter_inventory where shelter_id in (select id from shelter where coordinator_id=?)", user);
+                jdbc.update("delete from shelter where coordinator_id=?", user);
+                jdbc.update("delete from app_user where id=?", user);
+            }
+        });
+    }
+
+    @Test
+    void credentialsIssueBearerTokenAndRevealOnlyTheCallersProfile() throws Exception {
+        User worker = createUser(Role.OUTREACH_WORKER, true);
+        Response login = expect(post(AUTH + "/login", null,
+                Map.of("email", worker.email.toUpperCase(java.util.Locale.ROOT), "password", worker.password)), 200);
+        assertThat(login.body.path("tokenType").asText()).isEqualTo("Bearer");
+        assertThat(login.body.path("userId").asText()).isEqualTo(worker.id.toString());
+        assertThat(login.body.path("role").asText()).isEqualTo("OUTREACH_WORKER");
+        assertThat(Instant.parse(login.body.path("expiresAt").asText())).isAfter(Instant.now());
+        assertThat(login.headers.firstValue("Cache-Control").orElse("")).contains("no-store");
+        String token = login.body.path("accessToken").asText();
+
+        Response me = expect(get(AUTH + "/me", token), 200);
+        assertThat(me.body.path("id").asText()).isEqualTo(worker.id.toString());
+        assertThat(me.body.path("email").asText()).isEqualTo(worker.email);
+        assertThat(me.body.path("displayName").asText()).isEqualTo("HTTP fixture");
+        assertNoCredentials(login, worker.password);
+        assertNoCredentials(me, worker.password);
+        assertThat(me.headers.firstValue("Set-Cookie")).isEmpty();
+    }
+
+    @Test
+    void incorrectMissingAndMalformedPasswordHashesCannotLogIn() throws Exception {
+        User valid = createUser(Role.OUTREACH_WORKER, true);
+        User missing = createUser(Role.OUTREACH_WORKER, false);
+        User malformed = createUser(Role.OUTREACH_WORKER, true);
+        jdbc.update("update app_user set password_hash = 'invalid-fixture-hash' where id = ?", malformed.id);
+        for (User user : List.of(valid, missing, malformed)) {
+            String password = user.equals(valid) ? UUID.randomUUID().toString() : user.password;
+            Response response = expect(post(AUTH + "/login", null, Map.of("email", user.email, "password", password)), 401);
+            assertError(response, "INVALID_CREDENTIALS", AUTH + "/login");
+            assertNoCredentials(response, password);
+        }
+    }
+
+    @Test
+    void rejectsMissingExpiredTamperedMalformedAndWrongIssuerTokens() throws Exception {
+        User user = createUser(Role.OUTREACH_WORKER, true);
+        String valid = login(user);
+        String[] segments = valid.split("\\.");
+        String signature = (segments[2].charAt(0) == 'A' ? "B" : "A") + segments[2].substring(1);
+        String tampered = segments[0] + "." + segments[1] + "." + signature;
+        String expired = sign(user.id, ISSUER, Instant.now().minusSeconds(120), Instant.now().minusSeconds(1));
+        String wrongIssuer = sign(user.id, "other-issuer", Instant.now().minusSeconds(5), Instant.now().plusSeconds(60));
+
+        assertError(expect(get(AUTH + "/me", null), 401), "UNAUTHENTICATED", AUTH + "/me");
+        for (String token : List.of(tampered, expired, "definitely-invalid", wrongIssuer)) {
+            Response response = expect(get(AUTH + "/me", token), 401);
+            assertError(response, "UNAUTHENTICATED", AUTH + "/me");
+            assertNoCredentials(response, token);
+        }
+    }
+
+    @Test
+    void validBearerFailsClosedWithSanitized503WhenTheRoleLookupIsUnavailable() throws Exception {
+        User worker = createUser(Role.OUTREACH_WORKER, true);
+        String valid = login(worker);
+        String expired = sign(worker.id, ISSUER, Instant.now().minusSeconds(60), Instant.now().minusSeconds(10));
+        doThrow(new DataAccessResourceFailureException("private SQL failure details"))
+                .when(appUsers).findCurrentRole(worker.id);
+
+        Response unavailable = expect(get(AUTH + "/me", valid), 503);
+        assertError(unavailable, "AUTHENTICATION_UNAVAILABLE", AUTH + "/me");
+        assertNoCredentials(unavailable, "private SQL failure details");
+        assertThat(unavailable.headers.firstValue("WWW-Authenticate")).isEmpty();
+        assertError(expect(get(AUTH + "/me", expired), 401), "UNAUTHENTICATED", AUTH + "/me");
+        assertError(expect(get(AUTH + "/me", "malformed"), 401), "UNAUTHENTICATED", AUTH + "/me");
+    }
+
+    @Test
+    void headAndGetEnforceTheSameRolesForShelterDiscoveryAndOtherReadMatchers() throws Exception {
+        String worker = login(createUser(Role.OUTREACH_WORKER, true));
+        String coordinator = login(createUser(Role.COORDINATOR, true));
+        for (String method : List.of("GET", "HEAD")) {
+            assertThat(readStatus(method, SHELTERS, null)).isEqualTo(401);
+            assertThat(readStatus(method, SHELTERS, worker)).isEqualTo(200);
+            assertThat(readStatus(method, SHELTERS, coordinator)).isEqualTo(403);
+            assertThat(readStatus(method, AUTH + "/me", null)).isEqualTo(401);
+            assertThat(readStatus(method, AUTH + "/me", coordinator)).isEqualTo(200);
+            assertThat(readStatus(method, "/api/coordinator/allocations", worker)).isEqualTo(403);
+            assertThat(readStatus(method, "/api/coordinator/allocations", coordinator)).isEqualTo(200);
+            assertThat(readStatus(method, "/v3/api-docs", null)).isEqualTo(200);
+        }
+    }
+
+    @Test
+    void repeatedBadPasswordsReturn429BeforeVerifyingAnotherPassword() throws Exception {
+        User user = createUser(Role.OUTREACH_WORKER, true);
+        for (int attempt = 0; attempt < 5; attempt++) {
+            String email = attempt % 2 == 0 ? user.email : user.email.toUpperCase(java.util.Locale.ROOT);
+            assertError(expect(post(AUTH + "/login", null, Map.of("email", email, "password", "wrong")), 401),
+                    "INVALID_CREDENTIALS", AUTH + "/login");
+        }
+        Response limited = expect(post(AUTH + "/login", null,
+                Map.of("email", user.email, "password", user.password)), 429);
+        assertError(limited, "LOGIN_RATE_LIMITED", AUTH + "/login");
+        assertThat(Long.parseLong(limited.headers.firstValue("Retry-After").orElseThrow())).isBetween(1L, 600L);
+        assertNoCredentials(limited, user.password);
+        login(createUser(Role.OUTREACH_WORKER, true));
+    }
+
+    @Test
+    void workerCannotPerformCoordinatorOperationsOrCreateAUser() throws Exception {
+        User worker = createUser(Role.OUTREACH_WORKER, true);
+        String token = login(worker);
+        assertError(expect(post(SHELTERS, token, shelterBody("Forbidden", true, true)), 403), "FORBIDDEN", SHELTERS);
+        String path = "/api/auth/register";
+        String attempted = UUID.randomUUID() + "@example.test";
+        Map<String, Object> signup = Map.of("role", "COORDINATOR", "email", attempted, "password", worker.password);
+        expect(post(path, null, signup), 401);
+        expect(post(path, token, signup), 403);
+        assertThat(jdbc.queryForObject("select count(*) from app_user where email = ?", Integer.class, attempted)).isZero();
+    }
+
+    @Test
+    void coordinatorCannotReadOrEditAnotherSheltersProtectedRecords() throws Exception {
+        Site a = register("Owner A", 5, 5, true, true);
+        Site b = register("Owner B", 5, 5, true, true);
+
+        expect(get(SHELTERS + "/" + b.id, a.token), 403);
+        expect(put(SHELTERS + "/" + b.id, a.token, shelterBody("Changed", true, true)), 403);
+        expect(get(stockPath(b), a.token), 403);
+        expect(put(stockPath(b), a.token, Map.of("beds", 1, "blankets", 1)), 403);
+        assertThat(expect(get(SHELTERS + "/me", a.token), 200).body.path("id").asText()).isEqualTo(a.id);
+        assertThat(expect(get(SHELTERS + "/" + b.id, b.token), 200).body.path("name").asText()).isEqualTo("Owner B");
+    }
+
+    @Test
+    void workersCannotReadOrPlanOtherWorkersRequestsOrImpersonateTheirOwner() throws Exception {
+        User owner = createUser(Role.OUTREACH_WORKER, true);
+        User other = createUser(Role.OUTREACH_WORKER, true);
+        String ownerToken = login(owner);
+        String otherToken = login(other);
+        String request = createRequest(ownerToken, 2, 0, 0);
+        String plan = generate(request, ownerToken).path("allocationPlanId").asText();
+
+        expect(get(REQUESTS + "/" + request, otherToken), 404);
+        expect(get(REQUESTS + "/" + request + "/plans", otherToken), 404);
+        expect(get("/api/allocation-plans/" + plan, otherToken), 404);
+        expect(post(REQUESTS + "/" + request + "/plans", otherToken, null), 403);
+        assertThat(expect(get(REQUESTS, otherToken), 200).body.size()).isZero();
+        Map<String, Object> impersonation = Map.of("workerId", owner.id, "location", "Hall",
+                "totalPeople", 2, "elderlyCount", 0, "wheelchairUsers", 0);
+        assertError(expect(post(REQUESTS, otherToken, impersonation), 400), "INVALID_REQUEST", REQUESTS);
+        String own = createRequest(otherToken, 1, 0, 0);
+        assertThat(expect(get(REQUESTS + "/" + own, otherToken), 200).body.path("workerId").asText())
+                .isEqualTo(other.id.toString());
+        assertThat(expect(get(REQUESTS, ownerToken), 200).body.size()).isEqualTo(1);
+    }
+
+    @Test
+    void bearerUsesTheCurrentDatabaseRoleAfterRevocation() throws Exception {
+        User coordinator = createUser(Role.COORDINATOR, true);
+        String token = login(coordinator);
+        expect(get("/api/coordinator/allocations", token), 200);
+        assertThat(jdbc.update("update app_user set role='OUTREACH_WORKER' where id=?", coordinator.id)).isEqualTo(1);
+
+        expect(get("/api/coordinator/allocations", token), 403);
+        expect(post(SHELTERS, token, shelterBody("Revoked", true, true)), 403);
+        assertThat(expect(get(AUTH + "/me", token), 200).body.path("role").asText()).isEqualTo("OUTREACH_WORKER");
+        assertThat(jdbc.queryForObject("select count(*) from shelter where coordinator_id=?", Integer.class, coordinator.id))
+                .isZero();
+    }
+
+    @Test
+    void invalidFieldsProtectedFieldsAndDuplicateResourcesAreHandledSafely() throws Exception {
+        User worker = createUser(Role.OUTREACH_WORKER, true);
+        String token = login(worker);
+        Response invalid = expect(post(REQUESTS, token, demand(0, 0, 0)), 400);
+        assertError(invalid, "VALIDATION_FAILED", REQUESTS);
+        assertThat(invalid.body.path("fieldErrors").get(0).path("field").asText()).isEqualTo("totalPeople");
+
+        Site shelter = register("Inventory validation", 4, 4, true, true);
+        Response protectedFields = expect(put(stockPath(shelter), shelter.token,
+                Map.of("beds", 4, "blankets", 4, "reservedBeds", 2, "pendingBeds", 2, "outgoingHeld", 2)), 400);
+        assertError(protectedFields, "INVALID_REQUEST", stockPath(shelter));
+        assertStock(shelter, 4, 0, 0, 0);
+
+        assertError(expect(post(stockPath(shelter), shelter.token, Map.of("beds", 4, "blankets", 4)), 409),
+                "DUPLICATE_RESOURCE", stockPath(shelter));
+        expect(post(SHELTERS, shelter.token, shelterBody("Duplicate", true, true)), 409);
+        assertThatThrownBy(() -> accounts.createUser(
+                new CreateAppUserRequest("Duplicate", worker.email, worker.password, null, Role.COORDINATOR)))
+                .isInstanceOf(DuplicateResourceException.class);
+    }
+
+    @Test
+    @Timeout(40)
+    void originalDemonstrationRunsFromLoginThroughFinalReceiptOverHttp() throws Exception {
+        Site a = register("Shelter A", 15, 5, false, true);
+        Site b = register("Shelter B", 10, 30, true, true);
+        Site c = register("Shelter C", 12, 12, true, false);
+        User worker = createUser(Role.OUTREACH_WORKER, true);
+        String token = login(worker);
+        var eligible = expect(get(SHELTERS, token), 200).body;
+        assertThat(eligible.size()).isEqualTo(2);
+        assertThat(eligible.toString()).doesNotContain("Shelter C", "coordinatorId");
+        String request = createRequest(token, 25, 5, 2);
+        JsonNode proposal = generate(request, token);
+        String plan = proposal.path("allocationPlanId").asText();
+        assertThat(proposal.path("baselinePeople").asInt()).isEqualTo(15);
+        assertThat(proposal.path("projectedAccommodatedPeople").asInt()).isEqualTo(25);
+        assertThat(proposal.path("unmetDemand").asInt()).isZero();
+        assertThat(proposal.path("transfers").get(0).path("blankets").asInt()).isEqualTo(10);
+        assertStock(a, 5, 0, 0, 0);
+        assertStock(b, 30, 0, 0, 0);
+
+        JsonNode aAllocation = onlyAllocation(a.token);
+        JsonNode bAllocation = onlyAllocation(b.token);
+        assertThat(aAllocation.path("allocation").path("people").asInt()).isEqualTo(15);
+        assertThat(bAllocation.path("allocation").path("people").asInt()).isEqualTo(10);
+        assertThat(bAllocation.path("allocation").path("wheelchairUsers").asInt()).isEqualTo(2);
+        assertThat(aAllocation.path("allocation").path("shelterId").asText()).isEqualTo(a.id);
+        assertThat(bAllocation.path("allocation").path("shelterId").asText()).isEqualTo(b.id);
+        assertThat(expect(get("/api/coordinator/allocations", c.token), 200).body.size()).isZero();
+        assertThat(expect(get("/api/coordinator/transfers", c.token), 200).body.size()).isZero();
+        JsonNode aTransfers = expect(get("/api/coordinator/transfers", a.token), 200).body;
+        JsonNode bTransfers = expect(get("/api/coordinator/transfers", b.token), 200).body;
+        assertThat(aTransfers.size()).isEqualTo(1);
+        assertThat(bTransfers).isEqualTo(aTransfers);
+        JsonNode route = aTransfers.get(0).path("transfer");
+        assertThat(route.path("donorId").asText()).isEqualTo(b.id);
+        assertThat(route.path("recipientId").asText()).isEqualTo(a.id);
+        String transfer = "/api/resource-transfers/" + route.path("transferId").asText();
+        assertError(expect(post(transfer + "/dispatch", b.token, null), 409), "BUSINESS_CONFLICT", transfer + "/dispatch");
+        expect(post(acceptPath(aAllocation), c.token, null), 403);
+        expect(post(acceptPath(aAllocation), a.token, null), 200);
+        expect(post(acceptPath(bAllocation), b.token, null), 200);
+        expect(post(transfer + "/accept-incoming", b.token, null), 403);
+        expect(post(transfer + "/accept-incoming", a.token, null), 200);
+        expect(post(transfer + "/accept-outgoing", b.token, Map.of("transportationAvailable", false)), 409);
+        assertThat(expect(get("/api/allocation-plans/" + plan, token), 200).body
+                .path("workflow").path("pendingApprovals").size()).isEqualTo(1);
+        JsonNode approved = expect(post(transfer + "/accept-outgoing", b.token,
+                Map.of("transportationAvailable", true)), 200).body;
+        assertThat(approved.path("planStatus").asText()).isEqualTo("APPROVED");
+        assertThat(approved.path("transfer").path("status").asText()).isEqualTo("INITIATED");
+        assertStock(a, 5, 5, 10, 0);
+        assertStock(b, 30, 10, 0, 10);
+        JsonNode beforeDelivery = expect(get("/api/allocation-plans/" + plan, token), 200).body;
+        assertThat(beforeDelivery.path("physicallyBackedAccommodation").asInt()).isEqualTo(15);
+        assertThat(beforeDelivery.path("pendingAccommodation").asInt()).isEqualTo(10);
+
+        expect(post(transfer + "/deliver", a.token, null), 409);
+        expect(post(transfer + "/dispatch", a.token, null), 403);
+        expect(post(transfer + "/dispatch", b.token, null), 200);
+        expect(post(transfer + "/dispatch", b.token, null), 200);
+        assertStock(b, 20, 10, 0, 0);
+        expect(post(transfer + "/deliver", b.token, null), 403);
+        expect(post(transfer + "/deliver", a.token, null), 200);
+        expect(post(transfer + "/deliver", a.token, null), 200);
+        assertStock(a, 15, 15, 0, 0);
+        assertStock(b, 20, 10, 0, 0);
+        assertStock(c, 12, 0, 0, 0);
+
+        Response details = expect(get("/api/allocation-plans/" + plan, token), 200);
+        assertThat(details.body.path("workflow").path("status").asText()).isEqualTo("CONFIRMED");
+        assertThat(details.body.path("workflow").path("transfers").get(0).path("status").asText()).isEqualTo("DELIVERED");
+        assertThat(details.body.path("physicallyBackedAccommodation").asInt()).isEqualTo(25);
+        assertThat(details.body.path("pendingAccommodation").asInt()).isZero();
+        assertThat(details.body.path("workflow").path("pendingApprovals").size()).isZero();
+        JsonNode history = expect(get(REQUESTS + "/" + request + "/plans", token), 200).body;
+        assertThat(history.size()).isEqualTo(1);
+        assertThat(history.get(0)).isEqualTo(details.body);
+        assertNoCredentials(details, worker.password);
+        assertThat(approved.has("allocations")).isFalse();
+
+        jdbc.update("update assistance_request set total_people = 24 where id = ?", UUID.fromString(request));
+        JsonNode corrected = expect(get("/api/allocation-plans/" + plan, token), 200).body;
+        assertThat(corrected.path("currentTotalPeople").asInt()).isEqualTo(24);
+        assertThat(corrected.path("workflow").path("status").asText()).isEqualTo("CONFIRMED");
+        assertThat(corrected.path("physicallyBackedAccommodation").asInt()).isEqualTo(25);
+        assertThat(corrected.path("proposalDemandEstimated").asBoolean()).isFalse();
+        assertThat(corrected.path("projection")).isEqualTo(details.body.path("projection"));
+        assertThat(corrected.path("projection").path("accommodationCoveragePercent").asDouble()).isEqualTo(100);
+    }
+
+    @Test
+    void proposedPlanHistoryUsesItsOriginalTotalAndWheelchairDemand() throws Exception {
+        register("Correction fixture", 8, 8, false, true);
+        String worker = login(createUser(Role.OUTREACH_WORKER, true));
+        String request = createRequest(worker, 10, 0, 2);
+        JsonNode generated = generate(request, worker);
+        assertThat(generated.path("projectedAccommodatedPeople").asInt()).isEqualTo(8);
+        assertThat(generated.path("unmetWheelchairRequirements").asInt()).isEqualTo(2);
+
+        jdbc.update("update assistance_request set total_people = 12, wheelchair_users = 1 where id = ?",
+                UUID.fromString(request));
+        JsonNode history = expect(get(REQUESTS + "/" + request + "/plans", worker), 200).body.get(0);
+        assertThat(history.path("currentTotalPeople").asInt()).isEqualTo(12);
+        assertThat(history.path("currentWheelchairUsers").asInt()).isEqualTo(1);
+        assertThat(history.path("proposalDemandEstimated").asBoolean()).isFalse();
+        assertThat(history.path("projection")).isEqualTo(generated);
+        assertThat(history.path("projection").path("accommodationCoveragePercent").asDouble()).isEqualTo(80);
+    }
+
+    @Test
+    @Timeout(30)
+    void unrelatedCoordinatorIsRejectedWhileWorkflowAndInventoryRowsAreLocked() throws Exception {
+        Site recipient = register("Locked recipient", 8, 3, true, true);
+        Site donor = register("Locked donor", 0, 10, true, true);
+        String outsider = login(createUser(Role.COORDINATOR, true));
+        String worker = login(createUser(Role.OUTREACH_WORKER, true));
+        String request = createRequest(worker, 8, 0, 0);
+        String plan = generate(request, worker).path("allocationPlanId").asText();
+        String accept = acceptPath(onlyAllocation(recipient.token));
+        String transferId = expect(get("/api/coordinator/transfers", donor.token), 200).body
+                .get(0).path("transfer").path("transferId").asText();
+        String transfer = "/api/resource-transfers/" + transferId;
+
+        new TransactionTemplate(transactions).executeWithoutResult(status -> {
+            lockRow("select id from assistance_request where id = ? for update", request);
+            lockRow("select id from allocation_plan where id = ? for update", plan);
+            lockRow("select id from shelter where id = ? for update", recipient.id);
+            lockRow("select shelter_id from shelter_inventory where shelter_id = ? for update", recipient.id);
+            var denied = List.of(asyncPost(accept, outsider, null),
+                    asyncPost(transfer + "/accept-incoming", outsider, null),
+                    asyncPost(transfer + "/accept-outgoing", outsider, "{\"transportationAvailable\":true}"),
+                    asyncPost(transfer + "/dispatch", outsider, null),
+                    asyncPost(transfer + "/deliver", outsider, null));
+            for (var response : denied) {
+                assertThat(response.orTimeout(5, TimeUnit.SECONDS).join().statusCode()).isEqualTo(403);
+            }
+        });
+
+        assertStock(recipient, 3, 0, 0, 0);
+        assertStock(donor, 10, 0, 0, 0);
+        assertThat(expect(get("/api/allocation-plans/" + plan, worker), 200).body
+                .path("workflow").path("pendingApprovals").size()).isEqualTo(3);
+    }
+
+    @Test
+    @Timeout(30)
+    void authorizationIsRecheckedAfterWaitingForTheRequestLock() throws Exception {
+        Site site = register("Revoked after precheck", 8, 8, true, true);
+        String worker = login(createUser(Role.OUTREACH_WORKER, true));
+        String request = createRequest(worker, 8, 0, 0);
+        generate(request, worker);
+        String accept = acceptPath(onlyAllocation(site.token));
+
+        var blocked = new TransactionTemplate(transactions).execute(status -> {
+            lockRow("select id from assistance_request where id = ? for update", request);
+            var pending = asyncPost(accept, site.token, null);
+            waitForBlockedDatabaseConnections(1);
+            assertThat(jdbc.update("""
+                    update app_user set role = 'OUTREACH_WORKER'
+                    where id = (select coordinator_id from shelter where id = ?)
+                    """, UUID.fromString(site.id))).isEqualTo(1);
+            return pending;
+        });
+
+        assertThat(blocked.orTimeout(5, TimeUnit.SECONDS).join().statusCode()).isEqualTo(403);
+        assertThat(jdbc.queryForObject("select reserved_beds from shelter_inventory where shelter_id = ?",
+                Integer.class, UUID.fromString(site.id))).isZero();
+    }
+
+    @Test
+    @Timeout(40)
+    void competingHttpApprovalsCannotDoubleBookTheSameBeds() throws Exception {
+        Site site = register("Shared beds", 10, 10, true, true);
+        String firstWorker = login(createUser(Role.OUTREACH_WORKER, true));
+        String secondWorker = login(createUser(Role.OUTREACH_WORKER, true));
+        String firstPlan = generate(createRequest(firstWorker, 8, 0, 0), firstWorker).path("allocationPlanId").asText();
+        String secondPlan = generate(createRequest(secondWorker, 8, 0, 0), secondWorker).path("allocationPlanId").asText();
+        JsonNode dashboard = expect(get("/api/coordinator/allocations", site.token), 200).body;
+        assertThat(dashboard.size()).isEqualTo(2);
+        String firstPath = acceptPath(dashboard.get(0));
+        String secondPath = acceptPath(dashboard.get(1));
+
+        try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+            var bothStarted = new CyclicBarrier(2);
+            List<Future<Response>> pending = new TransactionTemplate(transactions).execute(status -> {
+                jdbc.queryForObject("select beds from shelter_inventory where shelter_id = ? for update",
+                        Integer.class, UUID.fromString(site.id));
+                Future<Response> first = pool.submit(() -> {
+                    bothStarted.await(5, TimeUnit.SECONDS);
+                    return post(firstPath, site.token, null);
+                });
+                Future<Response> second = pool.submit(() -> {
+                    bothStarted.await(5, TimeUnit.SECONDS);
+                    return post(secondPath, site.token, null);
+                });
+                waitForBlockedDatabaseConnections(2);
+                return List.of(first, second);
+            });
+            assertThat(List.of(pending.get(0).get(10, TimeUnit.SECONDS).status,
+                    pending.get(1).get(10, TimeUnit.SECONDS).status)).containsExactlyInAnyOrder(200, 409);
+        }
+        assertStock(site, 10, 8, 0, 0);
+        JsonNode firstDetails = expect(get("/api/allocation-plans/" + firstPlan, firstWorker), 200).body;
+        JsonNode secondDetails = expect(get("/api/allocation-plans/" + secondPlan, secondWorker), 200).body;
+        assertThat(List.of(firstDetails.path("workflow").path("status").asText(),
+                secondDetails.path("workflow").path("status").asText())).containsExactlyInAnyOrder("PROPOSED", "CONFIRMED");
+    }
+
+    @Test
+    void swaggerDocumentsBearerAndCorsUsesOnlyExplicitOrigins() throws Exception {
+        JsonNode docs = expect(get("/v3/api-docs", null), 200).body;
+        assertThat(docs.path("components").path("securitySchemes").path("bearerAuth").path("scheme").asText())
+                .isEqualTo("bearer");
+        var loginOperation = docs.path("paths").path("/api/auth/login").path("post");
+        assertThat(loginOperation.path("responses").has("401")).isTrue();
+        assertThat(loginOperation.path("responses").has("429")).isTrue();
+        assertThat(docs.path("paths").path(AUTH + "/me").path("get").path("responses").has("503")).isTrue();
+        assertThat(loginOperation.path("requestBody").path("content").path("application/json")
+                .path("example").path("email").asText()).isEqualTo("outreach@demo.example.test");
+        assertThat(docs.path("paths").path("/api/resource-transfers/{transferId}/deliver").has("post")).isTrue();
+        assertThat(http.send(request("/swagger-ui.html").GET().build(), HttpResponse.BodyHandlers.discarding())
+                .statusCode()).isIn(200, 302, 307, 308);
+
+        var allow = http.send(preflight("http://localhost:5173"), HttpResponse.BodyHandlers.discarding());
+        assertThat(allow.statusCode()).isEqualTo(200);
+        assertThat(allow.headers().firstValue("Access-Control-Allow-Origin")).hasValue("http://localhost:5173");
+        var deny = http.send(preflight("https://untrusted.example.test"), HttpResponse.BodyHandlers.ofString());
+        assertThat(deny.statusCode()).isEqualTo(403);
+        assertThat(deny.headers().firstValue("Access-Control-Allow-Origin")).isEmpty();
+        assertThat(json.readTree(deny.body()).path("code").asText()).isEqualTo("ORIGIN_FORBIDDEN");
+    }
+
+    private void waitForBlockedDatabaseConnections(int expected) {
+        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (System.nanoTime() < until) {
+            int waiting = jdbc.queryForObject("select count(distinct pid) from pg_locks where not granted", Integer.class);
+            if (waiting >= expected) {
+                return;
+            }
+            try {
+                Thread.sleep(20);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError(interrupted);
+            }
+        }
+        throw new AssertionError("Expected " + expected + " HTTP approval transactions waiting on PostgreSQL locks");
+    }
+
+    private void lockRow(String sql, String id) {
+        jdbc.queryForObject(sql, UUID.class, UUID.fromString(id));
+    }
+
+    private CompletableFuture<HttpResponse<Void>> asyncPost(String path, String token, String body) {
+        var builder = request(path).header("Authorization", "Bearer " + token);
+        if (body != null) {
+            builder.header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body));
+        } else {
+            builder.POST(HttpRequest.BodyPublishers.noBody());
+        }
+        return http.sendAsync(builder.build(), HttpResponse.BodyHandlers.discarding());
+    }
+
+    private int readStatus(String method, String path, String token) throws Exception {
+        var builder = request(path).method(method, HttpRequest.BodyPublishers.noBody());
+        if (token != null) {
+            builder.header("Authorization", "Bearer " + token);
+        }
+        return http.send(builder.build(), HttpResponse.BodyHandlers.discarding()).statusCode();
+    }
+
+    private HttpRequest preflight(String origin) {
+        return request(REQUESTS).header("Origin", origin)
+                .header("Access-Control-Request-Method", "POST").header("Access-Control-Request-Headers", "authorization")
+                .method("OPTIONS", HttpRequest.BodyPublishers.noBody()).build();
+    }
+
+    private JsonNode onlyAllocation(String token) throws Exception {
+        JsonNode rows = expect(get("/api/coordinator/allocations", token), 200).body;
+        assertThat(rows.size()).isEqualTo(1);
+        return rows.get(0);
+    }
+
+    private static String acceptPath(JsonNode item) {
+        return "/api/allocations/" + item.path("allocation").path("allocationId").asText() + "/accept";
+    }
+
+    private User createUser(Role role, boolean withPassword) {
+        String email = UUID.randomUUID() + "@example.test";
+        String password = UUID.randomUUID().toString();
+        UUID id = accounts.createUser(new CreateAppUserRequest("HTTP fixture", email,
+                withPassword ? password : null, null, role)).id();
+        fixtureUsers.add(id);
+        return new User(id, email, password);
+    }
+
+    private String login(User user) throws Exception {
+        return expect(post(AUTH + "/login", null, Map.of("email", user.email, "password", user.password)), 200)
+                .body.path("accessToken").asText();
+    }
+
+    private Site register(String name, int beds, int blankets, boolean accessible, boolean toilets) throws Exception {
+        User coordinator = createUser(Role.COORDINATOR, true);
+        String token = login(coordinator);
+        String id = expect(post(SHELTERS, token, shelterBody(name, accessible, toilets)), 201).body.path("id").asText();
+        Site site = new Site(id, token);
+        expect(post(stockPath(site), token, Map.of("beds", beds, "blankets", blankets)), 201);
+        return site;
+    }
+
+    private static Map<String, Object> shelterBody(String name, boolean accessible, boolean toilets) {
+        return Map.of("name", name, "location", name, "hasWater", true, "hasToilets", toilets,
+                "wheelchairAccessible", accessible);
+    }
+
+    private static Map<String, Object> demand(int people, int elderly, int wheelchair) {
+        return Map.of("location", "Demo request", "totalPeople", people, "elderlyCount", elderly,
+                "wheelchairUsers", wheelchair);
+    }
+
+    private String createRequest(String token, int people, int elderly, int wheelchair) throws Exception {
+        return expect(post(REQUESTS, token, demand(people, elderly, wheelchair)), 201).body.path("id").asText();
+    }
+
+    private JsonNode generate(String request, String token) throws Exception {
+        return expect(post(REQUESTS + "/" + request + "/plans", token, null), 201).body;
+    }
+
+    private void assertStock(Site site, int blankets, int reserved, int pending, int held) throws Exception {
+        JsonNode stock = expect(get(stockPath(site), site.token), 200).body;
+        assertThat(stock.path("blankets").asInt()).isEqualTo(blankets);
+        assertThat(stock.path("reservedBeds").asInt()).isEqualTo(reserved);
+        assertThat(stock.path("pendingBeds").asInt()).isEqualTo(pending);
+        assertThat(stock.path("outgoingHeld").asInt()).isEqualTo(held);
+    }
+
+    private static String stockPath(Site site) {
+        return SHELTERS + "/" + site.id + "/inventory";
+    }
+
+    private static String sign(UUID id, String issuer, Instant issued, Instant expires) {
+        var encoder = NimbusJwtEncoder.withSecretKey(new SecretKeySpec(KEY, "HmacSHA256")).build();
+        var claims = JwtClaimsSet.builder().subject(id.toString()).issuer(issuer).issuedAt(issued).expiresAt(expires).build();
+        return encoder.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims)).getTokenValue();
+    }
+
+    private HttpRequest.Builder request(String path) {
+        return HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path)).timeout(Duration.ofSeconds(15));
+    }
+
+    private Response get(String path, String token) throws Exception {
+        return call("GET", path, token, null);
+    }
+
+    private Response post(String path, String token, Object body) throws Exception {
+        return call("POST", path, token, body);
+    }
+
+    private Response put(String path, String token, Object body) throws Exception {
+        return call("PUT", path, token, body);
+    }
+
+    private Response call(String method, String path, String token, Object body) throws Exception {
+        var request = request(path).header("Accept", "application/json");
+        if (token != null) {
+            request.header("Authorization", "Bearer " + token);
+        }
+        if (body != null) {
+            request.header("Content-Type", "application/json").method(method,
+                    HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)));
+        } else {
+            request.method(method, HttpRequest.BodyPublishers.noBody());
+        }
+        var response = http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+        return new Response(response.statusCode(), json.readTree(response.body()), response.headers(), path);
+    }
+
+    private static Response expect(Response response, int status) {
+        assertThat(response.status).as("HTTP result for %s (error code %s)", response.path,
+                response.status >= 400 ? response.body.path("code").asText() : "").isEqualTo(status);
+        return response;
+    }
+
+    private static void assertError(Response response, String code, String path) {
+        assertThat(response.body.path("code").asText()).isEqualTo(code);
+        assertThat(response.body.path("status").asInt()).isEqualTo(response.status);
+        assertThat(response.body.path("timestamp").asText()).isNotBlank();
+        assertThat(response.body.path("message").asText()).isNotBlank();
+        assertThat(response.body.path("path").asText()).isEqualTo(path);
+        assertThat(response.body.path("fieldErrors").isArray()).isTrue();
+        assertThat(response.body.toString()).doesNotContain("stackTrace", "passwordHash", "jdbc:");
+    }
+
+    private static void assertNoCredentials(Response response, String sensitive) {
+        assertThat(response.body.toString()).doesNotContain("passwordHash", "password_hash", sensitive);
+    }
+
+    private record User(UUID id, String email, String password) {
+    }
+
+    private record Site(String id, String token) {
+    }
+
+    private record Response(int status, JsonNode body, HttpHeaders headers, String path) {
+    }
+}

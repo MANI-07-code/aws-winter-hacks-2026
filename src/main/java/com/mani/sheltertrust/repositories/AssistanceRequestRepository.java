@@ -15,6 +15,8 @@ import java.util.UUID;
 public interface AssistanceRequestRepository extends JpaRepository<AssistanceRequest, UUID> {
     List<AssistanceRequest> findAllByWorkerId(UUID workerId);
 
+    Optional<AssistanceRequest> findByIdAndWorkerId(UUID requestId, UUID workerId);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select request from AssistanceRequest request where request.id = :requestId")
     Optional<AssistanceRequest> findByIdForPlanning(@Param("requestId") UUID requestId);

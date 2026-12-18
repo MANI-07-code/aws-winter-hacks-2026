@@ -29,11 +29,12 @@ public class ResourceTransferService {
     }
 
     public PlanWorkflowResponse dispatch(@NotNull UUID planId, @NotNull UUID transferId, @NotNull UUID coordinatorId) {
+        workflow.requireTransferCoordinator(planId, transferId, coordinatorId, true);
         Work work = workflow.load(planId);
         ResourceTransfer transfer = work.transfer(transferId);
         UUID donor = transfer.getDonor().getId();
         workflow.lockShelters(work);
-        shelters.requireCurrentCoordinator(donor, coordinatorId);
+        shelters.lockAndRequireCurrentCoordinator(donor, coordinatorId);
 
         if (transfer.getStatus() == TransferStatus.IN_TRANSIT || transfer.getStatus() == TransferStatus.DELIVERED) {
             return work.response();
@@ -52,11 +53,12 @@ public class ResourceTransferService {
     }
 
     public PlanWorkflowResponse deliver(@NotNull UUID planId, @NotNull UUID transferId, @NotNull UUID coordinatorId) {
+        workflow.requireTransferCoordinator(planId, transferId, coordinatorId, false);
         Work work = workflow.load(planId);
         ResourceTransfer transfer = work.transfer(transferId);
         UUID recipient = transfer.getRecipient().getId();
         workflow.lockShelters(work);
-        shelters.requireCurrentCoordinator(recipient, coordinatorId);
+        shelters.lockAndRequireCurrentCoordinator(recipient, coordinatorId);
 
         if (transfer.getStatus() == TransferStatus.DELIVERED) {
             return work.response();

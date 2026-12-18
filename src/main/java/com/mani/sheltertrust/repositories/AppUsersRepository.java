@@ -17,4 +17,9 @@ public interface AppUsersRepository extends JpaRepository<AppUsers, UUID> {
 
     @Query("select account.role from AppUsers account where account.id = :userId")
     Optional<Role> findCurrentRole(@Param("userId") UUID userId);
+
+    @Query(value = """
+            select * from app_user where lower(email collate "C") = :email
+            """, nativeQuery = true)
+    Optional<AppUsers> findByNormalizedEmail(@Param("email") String email);
 }

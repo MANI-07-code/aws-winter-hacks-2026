@@ -13,7 +13,7 @@ Winter and the Festive Season
 - AWS Cloud Services
 
 ## Development Status
-Project planning and initial setup.
+The Spring Boot backend includes authenticated REST APIs and the allocation, approval, and transfer workflow. See the [API contract](docs/api.md) for setup, roles, endpoints, and Swagger.
 
 ## Database write rules
 

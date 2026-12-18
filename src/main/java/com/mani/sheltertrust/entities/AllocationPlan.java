@@ -31,6 +31,22 @@ public class AllocationPlan {
     @Column(name = "baseline_people", nullable = false)
     private Integer baselinePeople;
 
+    @Setter(AccessLevel.NONE)
+    @NotNull
+    @Positive
+    @Column(name = "proposal_total_people", nullable = false, updatable = false)
+    private Integer proposalTotalPeople;
+
+    @Setter(AccessLevel.NONE)
+    @NotNull
+    @PositiveOrZero
+    @Column(name = "proposal_wheelchair_users", nullable = false, updatable = false)
+    private Integer proposalWheelchairUsers;
+
+    @Setter(AccessLevel.NONE)
+    @Column(name = "proposal_demand_estimated", nullable = false, updatable = false)
+    private boolean proposalDemandEstimated;
+
     @NotNull(message = "Plan status is required")
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
@@ -43,6 +59,13 @@ public class AllocationPlan {
 
     @Column(name = "confirmed_at")
     private Instant confirmedAt;
+
+    public AllocationPlan(AssistanceRequest request, int baselinePeople) {
+        this.request = request;
+        this.baselinePeople = baselinePeople;
+        this.proposalTotalPeople = request.getTotalPeople();
+        this.proposalWheelchairUsers = request.getWheelchairUsers();
+    }
 
     @AssertTrue(message = "Invalid plan confirmation timestamp")
     public boolean isConfirmationValid() {

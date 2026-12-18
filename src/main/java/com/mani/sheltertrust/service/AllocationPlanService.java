@@ -95,9 +95,7 @@ public class AllocationPlanService {
             plans.flush();
         }
 
-        AllocationPlan plan = new AllocationPlan();
-        plan.setRequest(request);
-        plan.setBaselinePeople(result.baselinePeople());
+        AllocationPlan plan = new AllocationPlan(request, result.baselinePeople());
         try {
             plans.saveAndFlush(plan);
             WorkflowLockOrder.inserted(WorkflowLockOrder.Row.PLAN, plan.getId());
@@ -124,8 +122,7 @@ public class AllocationPlanService {
 
     private static ShelterSnapshot snapshot(PlanningStock stock) {
         // Use the existing inventory arithmetic on the detached scalar snapshot.
-        ShelterInventory values = new ShelterInventory(stock.getShelterId(), null, stock.getBeds(),
-                stock.getBlankets(), stock.getReservedBeds(), stock.getPendingBeds(), stock.getOutgoingHeld(), null);
+        ShelterInventory values = ShelterInventoryService.stockCounts(stock);
         return new ShelterSnapshot(stock.getShelterId(), stock.getLocation(), stock.getHasWater(),
                 stock.getHasToilets(), stock.getWheelchairAccessible(), values.getAvailableBeds(),
                 values.getAvailableBlankets(), values.getUsableCapacity(), values.getTransferableBlankets());
@@ -148,11 +145,11 @@ public class AllocationPlanService {
                     transfer.getBlankets(), transfer.getStatus());
         }).toList();
 
-        int demand = request.getTotalPeople();
+        int demand = plan.getProposalTotalPeople();
         BigDecimal coverage = BigDecimal.valueOf(projected * 100L)
                 .divide(BigDecimal.valueOf(demand), 2, RoundingMode.HALF_UP);
         return new AllocationPlanResponse(request.getId(), plan.getId(), plan.getStatus(), demand,
                 plan.getBaselinePeople(), projected, projected - plan.getBaselinePeople(), demand - projected,
-                request.getWheelchairUsers() - placedWheelchair, coverage, allocationDetails, transferDetails);
+                plan.getProposalWheelchairUsers() - placedWheelchair, coverage, allocationDetails, transferDetails);
     }
 }

@@ -105,8 +105,10 @@ class DatabaseConstraintTests {
     private void insertPlan(UUID requestId, PlanStatus status) {
         OffsetDateTime confirmedAt = status == PlanStatus.CONFIRMED ? OffsetDateTime.now() : null;
         jdbc.update("""
-                insert into allocation_plan (id, request_id, baseline_people, status, created_at, confirmed_at)
-                values (?, ?, 0, ?, now(), ?)
-                """, UUID.randomUUID(), requestId, status.name(), confirmedAt);
+                insert into allocation_plan (id, request_id, baseline_people, status, created_at, confirmed_at,
+                    proposal_total_people, proposal_wheelchair_users)
+                select ?, id, 0, ?, now(), ?, total_people, wheelchair_users
+                from assistance_request where id = ?
+                """, UUID.randomUUID(), status.name(), confirmedAt, requestId);
     }
 }

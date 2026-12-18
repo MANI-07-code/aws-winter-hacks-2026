@@ -15,10 +15,12 @@ import com.mani.sheltertrust.repositories.AssistanceRequestRepository;
 import com.mani.sheltertrust.service.PlanWorkflow.Work;
 import jakarta.validation.constraints.NotNull;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -41,8 +43,9 @@ public class AllocationApprovalService {
         this.requests = requests;
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public PlanWorkflowResponse getWorkflow(@NotNull UUID planId, @NotNull UUID actorId) {
-        Work work = workflow.load(planId);
+        Work work = workflow.read(planId);
         if (requests.findCurrentOwnerRole(work.request().getId(), actorId).orElse(null) != Role.OUTREACH_WORKER
                 && work.shelterIds().stream().noneMatch(id -> shelters.isCurrentCoordinator(id, actorId))) {
             throw new UnauthorizedOperationException("Only the request owner or an involved coordinator can view this plan");
@@ -52,6 +55,7 @@ public class AllocationApprovalService {
 
     public PlanWorkflowResponse acceptAllocation(@NotNull UUID planId, @NotNull UUID allocationId,
                                                  @NotNull UUID coordinatorId) {
+        workflow.requireAllocationCoordinator(planId, allocationId, coordinatorId);
         Work work = workflow.load(planId);
         Allocation allocation = work.allocation(allocationId);
         return accept(work, allocation.getShelter().getId(), coordinatorId,
@@ -60,6 +64,7 @@ public class AllocationApprovalService {
 
     public PlanWorkflowResponse acceptIncomingTransfer(@NotNull UUID planId, @NotNull UUID transferId,
                                                        @NotNull UUID coordinatorId) {
+        workflow.requireTransferCoordinator(planId, transferId, coordinatorId, false);
         Work work = workflow.load(planId);
         ResourceTransfer transfer = work.transfer(transferId);
         return accept(work, transfer.getRecipient().getId(), coordinatorId,
@@ -68,6 +73,7 @@ public class AllocationApprovalService {
 
     public PlanWorkflowResponse acceptOutgoingTransfer(@NotNull UUID planId, @NotNull UUID transferId,
                                                        @NotNull UUID coordinatorId, boolean transportationAvailable) {
+        workflow.requireTransferCoordinator(planId, transferId, coordinatorId, true);
         Work work = workflow.load(planId);
         ResourceTransfer transfer = work.transfer(transferId);
         return accept(work, transfer.getDonor().getId(), coordinatorId, transfer.getDonorAcceptedAt(), acceptedAt -> {
@@ -81,7 +87,7 @@ public class AllocationApprovalService {
     private PlanWorkflowResponse accept(Work work, UUID shelterId, UUID coordinatorId, Instant alreadyAccepted,
                                         Consumer<Instant> recordAcceptance) {
         Map<UUID, Shelter> locked = workflow.lockShelters(work);
-        shelters.requireCurrentCoordinator(shelterId, coordinatorId);
+        shelters.lockAndRequireCurrentCoordinator(shelterId, coordinatorId);
         if (work.plan().getStatus() == PlanStatus.SUPERSEDED) {
             throw new InvalidBusinessOperationException("A superseded plan cannot be accepted");
         }
@@ -92,7 +98,8 @@ public class AllocationApprovalService {
             throw new InvalidBusinessOperationException("Only a proposed plan can collect acceptances");
         }
 
-        recordAcceptance.accept(Instant.now());
+        // Use PostgreSQL timestamp precision for both the first response and retries.
+        recordAcceptance.accept(Instant.now().truncatedTo(ChronoUnit.MICROS));
         if (work.pendingApprovals().isEmpty()) {
             commit(work, locked);
         }

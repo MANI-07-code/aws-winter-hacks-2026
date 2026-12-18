@@ -9,6 +9,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -22,4 +23,8 @@ public interface AllocationPlanRepository extends JpaRepository<AllocationPlan, 
 
     @Query("select plan.id from AllocationPlan plan where plan.request.id = :requestId and plan.status in :statuses")
     Optional<UUID> findActiveId(@Param("requestId") UUID requestId, @Param("statuses") Collection<PlanStatus> statuses);
+
+    List<AllocationPlan> findAllByRequestIdOrderByCreatedAtDescIdAsc(UUID requestId);
+
+    Optional<AllocationPlan> findByIdAndRequestWorkerId(UUID planId, UUID workerId);
 }
