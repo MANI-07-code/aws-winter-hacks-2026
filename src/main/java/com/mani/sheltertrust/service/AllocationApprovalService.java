@@ -14,6 +14,7 @@ import com.mani.sheltertrust.exception.UnauthorizedOperationException;
 import com.mani.sheltertrust.repositories.AssistanceRequestRepository;
 import com.mani.sheltertrust.service.PlanWorkflow.Work;
 import com.mani.sheltertrust.location.LocationFailure;
+import com.mani.sheltertrust.notification.NotificationService;
 import jakarta.validation.constraints.NotNull;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -35,13 +36,16 @@ public class AllocationApprovalService {
     private final ShelterService shelters;
     private final ShelterInventoryService inventory;
     private final AssistanceRequestRepository requests;
+    private final NotificationService notifications;
 
     public AllocationApprovalService(PlanWorkflow workflow, ShelterService shelters,
-                                     ShelterInventoryService inventory, AssistanceRequestRepository requests) {
+                                     ShelterInventoryService inventory, AssistanceRequestRepository requests,
+                                     NotificationService notifications) {
         this.workflow = workflow;
         this.shelters = shelters;
         this.inventory = inventory;
         this.requests = requests;
+        this.notifications = notifications;
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -171,6 +175,7 @@ public class AllocationApprovalService {
         work.transfers().forEach(transfer -> transfer.setStatus(TransferStatus.INITIATED));
         work.plan().setStatus(PlanStatus.APPROVED);
         work.confirmWhenReady(stock);
+        notifications.planApproved(work.plan(), people);
     }
 
     private static void reserve(Allocation allocation, ShelterInventory stock, int outgoing, long incoming) {

@@ -1,6 +1,7 @@
 package com.mani.sheltertrust.service;
 
 import com.mani.sheltertrust.allocation.AllocationEngine;
+import com.mani.sheltertrust.notification.NotificationService;
 import com.mani.sheltertrust.allocation.AllocationEngine.Result;
 import com.mani.sheltertrust.allocation.AllocationEngine.ShelterSnapshot;
 import com.mani.sheltertrust.dto.response.AllocationPlanResponse;
@@ -61,6 +62,7 @@ public class AllocationPlanService {
     private final ShelterRepository shelters;
     private final AllocationEngine engine;
     private final PlanWorkflow workflow;
+    private final NotificationService notifications;
     private final ShelterService shelterLocks;
     private final TransactionTemplate reads;
     private final TransactionTemplate writes;
@@ -69,7 +71,7 @@ public class AllocationPlanService {
                                  AllocationRepository allocations, ResourceTransferRepository transfers,
                                  ShelterInventoryRepository inventory, ShelterRepository shelters,
                                  AllocationEngine engine, PlanWorkflow workflow, ShelterService shelterLocks,
-                                 PlatformTransactionManager transactions) {
+                                 PlatformTransactionManager transactions, NotificationService notifications) {
         this.requests = requests;
         this.plans = plans;
         this.allocations = allocations;
@@ -78,6 +80,7 @@ public class AllocationPlanService {
         this.shelters = shelters;
         this.engine = engine;
         this.workflow = workflow;
+        this.notifications = notifications;
         this.shelterLocks = shelterLocks;
         this.reads = new TransactionTemplate(transactions);
         this.reads.setReadOnly(true);
@@ -158,7 +161,7 @@ public class AllocationPlanService {
                     "uq_allocation_plan_active_request");
         }
 
-        allocations.saveAll(result.allocations().stream()
+        List<Allocation> proposedAllocations = allocations.saveAll(result.allocations().stream()
                 .map(placement -> new Allocation(null, plan, shelters.getReferenceById(placement.shelterId()),
                         placement.people(), placement.wheelchairUsers(),
                         plan.getDistanceSource() == DistanceSource.SIMULATED ? placement.distanceKm() : null, null, 0))
@@ -171,6 +174,7 @@ public class AllocationPlanService {
             transfer.setBlankets(route.blankets());
             return transfer;
         }).toList());
+        notifications.planGenerated(plan.getId(), proposedAllocations, proposedTransfers);
         return response(request, plan, (int) projected, (int) placedWheelchair, stock, result.allocations(),
                 proposedTransfers);
     }

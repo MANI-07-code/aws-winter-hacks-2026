@@ -8,6 +8,7 @@ import com.mani.sheltertrust.enums.PlanStatus;
 import com.mani.sheltertrust.enums.TransferStatus;
 import com.mani.sheltertrust.exception.InvalidBusinessOperationException;
 import com.mani.sheltertrust.service.PlanWorkflow.Work;
+import com.mani.sheltertrust.notification.NotificationService;
 import jakarta.validation.constraints.NotNull;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,10 +23,12 @@ import java.util.UUID;
 public class ResourceTransferService {
     private final PlanWorkflow workflow;
     private final ShelterService shelters;
+    private final NotificationService notifications;
 
-    public ResourceTransferService(PlanWorkflow workflow, ShelterService shelters) {
+    public ResourceTransferService(PlanWorkflow workflow, ShelterService shelters, NotificationService notifications) {
         this.workflow = workflow;
         this.shelters = shelters;
+        this.notifications = notifications;
     }
 
     public PlanWorkflowResponse dispatch(@NotNull UUID planId, @NotNull UUID transferId, @NotNull UUID coordinatorId) {
@@ -49,6 +52,7 @@ public class ResourceTransferService {
         source.setBlankets(source.getBlankets() - blankets);
         source.setOutgoingHeld(source.getOutgoingHeld() - blankets);
         transfer.setStatus(TransferStatus.IN_TRANSIT);
+        notifications.transferDispatched(transfer);
         return work.response();
     }
 
@@ -82,6 +86,8 @@ public class ResourceTransferService {
         allocation.setPendingBeds(allocation.getPendingBeds() - convert);
         transfer.setStatus(TransferStatus.DELIVERED);
         work.confirmWhenReady(stock);
+        notifications.transferDelivered(transfer, work.plan().getStatus() == PlanStatus.CONFIRMED
+                ? work.allocations().stream().mapToLong(Allocation::getPeople).sum() : 0);
         return work.response();
     }
 

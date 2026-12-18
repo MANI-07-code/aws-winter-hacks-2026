@@ -7,6 +7,10 @@ import com.mani.sheltertrust.enums.Role;
 import com.mani.sheltertrust.exception.DuplicateResourceException;
 import com.mani.sheltertrust.repositories.AppUsersRepository;
 import com.mani.sheltertrust.service.AppUsersService;
+import com.mani.sheltertrust.service.AllocationPlanService;
+import com.mani.sheltertrust.notification.NotificationMessage;
+import com.mani.sheltertrust.notification.NotificationProvider;
+import com.mani.sheltertrust.notification.NotificationEventType;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -40,6 +44,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.Set;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -52,6 +57,12 @@ import java.util.concurrent.TimeUnit;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.timeout;
+import static org.mockito.Mockito.after;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.mockingDetails;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"springdoc.api-docs.enabled=true", "springdoc.swagger-ui.enabled=true",
@@ -68,6 +79,8 @@ class ShelterTrustHttpTests {
     @Autowired private AppUsersService accounts;
     @Autowired private DistanceProvider distanceProvider;
     @MockitoSpyBean private AppUsersRepository appUsers;
+    @MockitoSpyBean private NotificationProvider notifications;
+    @Autowired private AllocationPlanService planService;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private ObjectMapper json;
     @Autowired private PlatformTransactionManager transactions;
@@ -487,6 +500,7 @@ class ShelterTrustHttpTests {
         assertThat(history.get(0)).isEqualTo(details.body);
         assertNoCredentials(details, worker.password);
         assertThat(approved.has("allocations")).isFalse();
+        assertDemoNotifications(a, b, worker.id, UUID.fromString(plan), UUID.fromString(route.path("transferId").asText()));
 
         jdbc.update("update assistance_request set total_people = 24 where id = ?", UUID.fromString(request));
         JsonNode corrected = expect(get("/api/allocation-plans/" + plan, token), 200).body;
@@ -496,6 +510,82 @@ class ShelterTrustHttpTests {
         assertThat(corrected.path("proposalDemandEstimated").asBoolean()).isFalse();
         assertThat(corrected.path("projection")).isEqualTo(details.body.path("projection"));
         assertThat(corrected.path("projection").path("accommodationCoveragePercent").asDouble()).isEqualTo(100);
+    }
+
+    private void assertDemoNotifications(Site a, Site b, UUID worker, UUID plan, UUID transfer) {
+        Set<UUID> references = Set.of(plan, transfer);
+        verify(notifications, timeout(5000).times(7)).send(argThat(message -> concerns(message, references)));
+        var deliveries = mockingDetails(notifications).getInvocations().stream()
+                .filter(invocation -> invocation.getMethod().getName().equals("send"))
+                .map(invocation -> (NotificationMessage) invocation.getArgument(0))
+                .filter(message -> concerns(message, references)).toList();
+        UUID recipient = coordinatorId(a);
+        UUID donor = coordinatorId(b);
+        assertThat(deliveries).hasSize(7).extracting(NotificationMessage::recipientId).containsOnly(recipient, donor, worker);
+        for (UUID coordinator : List.of(recipient, donor)) {
+            assertThat(deliveries.stream().filter(message -> message.recipientId().equals(coordinator))
+                    .flatMap(message -> message.events().stream()).map(NotificationMessage.Item::type).toList())
+                    .containsExactlyInAnyOrderElementsOf(coordinator.equals(recipient)
+                            ? List.of(NotificationEventType.ALLOCATION_PLAN_GENERATED, NotificationEventType.RESOURCE_TRANSFER_PROPOSED,
+                                      NotificationEventType.RESOURCE_TRANSFER_DISPATCHED, NotificationEventType.RESOURCE_TRANSFER_DELIVERED)
+                            : List.of(NotificationEventType.ALLOCATION_PLAN_GENERATED, NotificationEventType.RESOURCE_TRANSFER_PROPOSED,
+                                      NotificationEventType.RESOURCE_TRANSFER_DELIVERED));
+        }
+        assertThat(deliveries.stream().filter(message -> message.recipientId().equals(worker))
+                .flatMap(message -> message.events().stream()).map(NotificationMessage.Item::type).toList())
+                .containsExactlyInAnyOrder(NotificationEventType.ALLOCATION_PLAN_APPROVED, NotificationEventType.ACCOMMODATION_CONFIRMED);
+        assertThat(deliveries).allSatisfy(message -> assertThat(message.body()).doesNotContain("Railway Station", "@"));
+        assertThat(deliveries.stream().filter(message -> message.events().size() == 2)).hasSize(2);
+        assertThat(deliveries.stream().filter(message -> message.events().stream()
+                .anyMatch(event -> event.type() == NotificationEventType.ACCOMMODATION_CONFIRMED)))
+                .singleElement().satisfies(message -> assertThat(message.body()).contains("25 people"));
+    }
+
+    @Test
+    void committedGenerationReturnsCreatedEvenWhenNotificationProviderFails() throws Exception {
+        Site site = register("Notification failure", 4, 4, true, true);
+        UUID coordinator = coordinatorId(site);
+        String worker = login(createUser(Role.OUTREACH_WORKER, true));
+        String request = createRequest(worker, 4, 0, 0);
+        CompletableFuture<Boolean> committed = new CompletableFuture<>();
+        doAnswer(invocation -> {
+            NotificationMessage message = invocation.getArgument(0);
+            try {
+                committed.complete(jdbc.queryForObject("select exists (select 1 from allocation_plan where id = ?)",
+                        Boolean.class, message.events().getFirst().reference()));
+            } catch (RuntimeException failure) {
+                committed.completeExceptionally(failure);
+            }
+            throw new IllegalStateException("Simulated private provider failure");
+        }).when(notifications).send(argThat(message -> message != null && message.recipientId().equals(coordinator)));
+        String plan = generate(request, worker).path("allocationPlanId").asText();
+        assertThat(committed.get(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(expect(get("/api/allocation-plans/" + plan, worker), 200).body.path("projection")
+                .path("projectedAccommodatedPeople").asInt()).isEqualTo(4);
+    }
+
+    @Test
+    void generatingAPlanInsideARolledBackTransactionDoesNotSend() throws Exception {
+        register("Rolled-back proposal", 4, 4, true, true);
+        User worker = createUser(Role.OUTREACH_WORKER, true);
+        String token = login(worker);
+        UUID request = UUID.fromString(createRequest(token, 4, 0, 0));
+        UUID rolledBackPlan = new TransactionTemplate(transactions).execute(status -> {
+            UUID plan = planService.generatePlan(request, worker.id).allocationPlanId();
+            verify(notifications, after(150).never()).send(argThat(message -> concerns(message, Set.of(plan))));
+            status.setRollbackOnly();
+            return plan;
+        });
+        verify(notifications, after(300).never()).send(argThat(message -> concerns(message, Set.of(rolledBackPlan))));
+        assertThat(expect(get(REQUESTS + "/" + request + "/plans", token), 200).body.isEmpty()).isTrue();
+    }
+
+    private static boolean concerns(NotificationMessage message, Set<UUID> references) {
+        return message != null && message.events().stream().anyMatch(item -> references.contains(item.reference()));
+    }
+
+    private UUID coordinatorId(Site site) {
+        return jdbc.queryForObject("select coordinator_id from shelter where id = ?", UUID.class, UUID.fromString(site.id));
     }
 
     @Test
