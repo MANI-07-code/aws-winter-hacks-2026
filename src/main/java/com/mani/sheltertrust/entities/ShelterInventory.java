@@ -3,12 +3,14 @@ package com.mani.sheltertrust.entities;
 import jakarta.persistence.*;
 import jakarta.validation.constraints.*;
 import lombok.*;
+import org.hibernate.annotations.DynamicUpdate;
 
 import java.time.Instant;
 import java.util.UUID;
 
 @Entity
 @Table(name = "shelter_inventory")
+@DynamicUpdate
 @Getter
 @Setter
 @NoArgsConstructor

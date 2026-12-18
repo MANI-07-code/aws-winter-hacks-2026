@@ -1,0 +1,112 @@
+package com.mani.sheltertrust.service;
+
+import com.mani.sheltertrust.dto.request.CreateAppUserRequest;
+import com.mani.sheltertrust.enums.PlanStatus;
+import com.mani.sheltertrust.enums.Role;
+import com.mani.sheltertrust.exception.DuplicateResourceException;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.OffsetDateTime;
+import java.util.Locale;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE)
+@Transactional
+class DatabaseConstraintTests {
+    @Autowired
+    private JdbcTemplate jdbc;
+    @Autowired
+    private AppUsersService users;
+
+    @ParameterizedTest
+    @CsvSource({
+            "PROPOSED, PROPOSED", "PROPOSED, APPROVED", "PROPOSED, CONFIRMED",
+            "APPROVED, PROPOSED", "APPROVED, APPROVED", "APPROVED, CONFIRMED",
+            "CONFIRMED, PROPOSED", "CONFIRMED, APPROVED", "CONFIRMED, CONFIRMED"
+    })
+    void rejectsEveryCombinationOfDuplicateActivePlanStatuses(PlanStatus existing, PlanStatus duplicate) {
+        UUID requestId = createRequest();
+        insertPlan(requestId, existing);
+
+        assertThatThrownBy(() -> insertPlan(requestId, duplicate))
+                .isInstanceOf(DuplicateKeyException.class)
+                .hasMessageContaining("uq_allocation_plan_active_request");
+    }
+
+    @Test
+    void allowsSupersededHistoryAlongsideActivePlansForDifferentRequests() {
+        UUID requestId = createRequest();
+        UUID secondRequestId = createRequest();
+        insertPlan(requestId, PlanStatus.PROPOSED);
+        insertPlan(requestId, PlanStatus.SUPERSEDED);
+        insertPlan(requestId, PlanStatus.SUPERSEDED);
+        insertPlan(secondRequestId, PlanStatus.APPROVED);
+
+        assertThat(jdbc.queryForObject("select count(*) from allocation_plan where request_id = ?", Integer.class,
+                requestId)).isEqualTo(3);
+
+        jdbc.update("update allocation_plan set status = 'SUPERSEDED' where request_id = ?", requestId);
+        insertPlan(requestId, PlanStatus.CONFIRMED);
+        assertThat(jdbc.queryForObject("select count(*) from allocation_plan where request_id = ?", Integer.class,
+                requestId)).isEqualTo(4);
+    }
+
+    @Test
+    void databaseRejectsMixedCaseDuplicateEmailWrittenOutsideTheService() {
+        String email = "Fixture-I-" + UUID.randomUUID() + "@example.test";
+        insertUser(email);
+
+        assertThatThrownBy(() -> insertUser(email.toLowerCase(Locale.ROOT)))
+                .isInstanceOf(DuplicateKeyException.class)
+                .hasMessageContaining("uq_app_user_email_case_insensitive");
+    }
+
+    @Test
+    void serviceRecognizesLegacyMixedCaseEmail() {
+        String email = "Fixture-I-" + UUID.randomUUID() + "@example.test";
+        insertUser(email);
+
+        assertThatThrownBy(() -> users.createUser(
+                new CreateAppUserRequest("Worker", email, null, null, Role.OUTREACH_WORKER)))
+                .isInstanceOf(DuplicateResourceException.class)
+                .hasMessageContaining("Email address is already registered");
+    }
+
+    private UUID createRequest() {
+        UUID workerId = insertUser(UUID.randomUUID() + "@example.test");
+        UUID requestId = UUID.randomUUID();
+        jdbc.update("""
+                insert into assistance_request
+                    (id, worker_id, location, total_people, elderly_count, wheelchair_users, created_at)
+                values (?, ?, 'Test hall', 1, 0, 0, now())
+                """, requestId, workerId);
+        return requestId;
+    }
+
+    private UUID insertUser(String email) {
+        UUID id = UUID.randomUUID();
+        jdbc.update("""
+                insert into app_user (id, display_name, email, role, created_at)
+                values (?, 'Fixture worker', ?, 'OUTREACH_WORKER', now())
+                """, id, email);
+        return id;
+    }
+
+    private void insertPlan(UUID requestId, PlanStatus status) {
+        OffsetDateTime confirmedAt = status == PlanStatus.CONFIRMED ? OffsetDateTime.now() : null;
+        jdbc.update("""
+                insert into allocation_plan (id, request_id, baseline_people, status, created_at, confirmed_at)
+                values (?, ?, 0, ?, now(), ?)
+                """, UUID.randomUUID(), requestId, status.name(), confirmedAt);
+    }
+}
