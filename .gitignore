@@ -31,3 +31,34 @@ build/
 
 ### VS Code ###
 .vscode/
+
+### Compiled files ###
+*.class
+*.log
+*.ctxt
+.mtj.tmp/
+
+### Package files ###
+*.jar
+*.war
+*.nar
+*.ear
+*.zip
+*.tar.gz
+*.rar
+
+### JVM crash logs ###
+hs_err_pid*
+replay_pid*
+
+### React ###
+node_modules/
+dist/
+
+### Environment variables and secrets ###
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+application-local.properties
