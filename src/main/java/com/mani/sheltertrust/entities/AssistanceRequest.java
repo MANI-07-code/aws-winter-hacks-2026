@@ -29,6 +29,9 @@ public class AssistanceRequest {
     @Column(nullable = false, columnDefinition = "text")
     private String location;
 
+    private Double latitude;
+    private Double longitude;
+
     @NotNull(message = "Total people count is required")
     @Positive(message = "Total people must be greater than zero")
     @Column(name = "total_people", nullable = false)

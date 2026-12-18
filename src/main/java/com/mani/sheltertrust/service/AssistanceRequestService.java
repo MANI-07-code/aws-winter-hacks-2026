@@ -1,6 +1,8 @@
 package com.mani.sheltertrust.service;
 
 import com.mani.sheltertrust.dto.request.CreateAssistanceRequest;
+import com.mani.sheltertrust.dto.request.RequestLocationUpdate;
+import com.mani.sheltertrust.location.LocationMode;
 import com.mani.sheltertrust.dto.response.AssistanceRequestResponse;
 import com.mani.sheltertrust.entities.AppUsers;
 import com.mani.sheltertrust.entities.AssistanceRequest;
@@ -24,10 +26,15 @@ import java.util.UUID;
 public class AssistanceRequestService {
     private final AssistanceRequestRepository requests;
     private final AppUsersService users;
+    private final LocationMode locationMode;
+    private final PlanWorkflow workflow;
 
-    public AssistanceRequestService(AssistanceRequestRepository requests, AppUsersService users) {
+    public AssistanceRequestService(AssistanceRequestRepository requests, AppUsersService users,
+                                    LocationMode locationMode, PlanWorkflow workflow) {
         this.requests = requests;
         this.users = users;
+        this.locationMode = locationMode;
+        this.workflow = workflow;
     }
 
     @Transactional
@@ -44,9 +51,12 @@ public class AssistanceRequestService {
             throw new InvalidBusinessOperationException("Wheelchair users cannot exceed total people");
         }
 
+        locationMode.requireCoordinates(request.latitude(), request.longitude());
         AssistanceRequest assistance = new AssistanceRequest();
         assistance.setWorker(worker);
         assistance.setLocation(request.location());
+        assistance.setLatitude(request.latitude());
+        assistance.setLongitude(request.longitude());
         assistance.setTotalPeople(request.totalPeople());
         assistance.setElderlyCount(request.elderlyCount());
         assistance.setWheelchairUsers(request.wheelchairUsers());
@@ -55,6 +65,24 @@ public class AssistanceRequestService {
         AssistanceRequest saved = requests.save(assistance);
         WorkflowLockOrder.inserted(WorkflowLockOrder.Row.REQUEST, saved.getId());
         return AssistanceRequestResponse.from(saved);
+    }
+
+    @Transactional
+    public AssistanceRequestResponse updateOwnLocation(@NotNull UUID requestId, @NotNull UUID workerId,
+                                                       @NotNull @Valid RequestLocationUpdate location) {
+        requireOwner(requestId, workerId);
+        AssistanceRequest request = workflow.lockRequest(requestId);
+        requireOwner(requestId, workerId);
+        request.setLocation(location.location());
+        request.setLatitude(location.latitude());
+        request.setLongitude(location.longitude());
+        return AssistanceRequestResponse.from(request);
+    }
+
+    private void requireOwner(UUID requestId, UUID workerId) {
+        if (requests.findCurrentOwnerRole(requestId, workerId).orElse(null) != Role.OUTREACH_WORKER) {
+            throw new ResourceNotFoundException("Assistance request not found");
+        }
     }
 
     public @Valid AssistanceRequestResponse getRequestById(@NotNull UUID requestId) {

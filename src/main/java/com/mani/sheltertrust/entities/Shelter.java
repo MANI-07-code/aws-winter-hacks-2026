@@ -28,6 +28,9 @@ public class Shelter {
     @Column(nullable = false)
     private String location;
 
+    private Double latitude;
+    private Double longitude;
+
     @NotNull(message = "Water availability is required")
     @Column(name = "has_water", nullable = false)
     private Boolean hasWater;

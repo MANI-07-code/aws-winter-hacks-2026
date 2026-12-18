@@ -82,7 +82,7 @@ public class ShelterInventoryService {
                     ShelterInventory counts = stockCounts(stock);
                     return new ShelterAvailabilityResponse(stock.getShelterId(), stock.getShelterName(),
                             stock.getLocation(), stock.getWheelchairAccessible(), counts.getAvailableBeds(),
-                            counts.getAvailableBlankets(), counts.getUsableCapacity());
+                            counts.getAvailableBlankets(), counts.getUsableCapacity(), stock.getLatitude(), stock.getLongitude());
                 }).sorted(Comparator.comparing(ShelterAvailabilityResponse::name)
                         .thenComparing(ShelterAvailabilityResponse::shelterId)).toList();
     }

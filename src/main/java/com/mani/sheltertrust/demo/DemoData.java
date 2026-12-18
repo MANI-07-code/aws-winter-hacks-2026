@@ -6,6 +6,8 @@ import com.mani.sheltertrust.dto.request.ShelterRequest;
 import com.mani.sheltertrust.entities.AppUsers;
 import com.mani.sheltertrust.enums.Role;
 import com.mani.sheltertrust.exception.ResourceNotFoundException;
+import com.mani.sheltertrust.location.GeoPoint;
+import com.mani.sheltertrust.location.LocationMode;
 import com.mani.sheltertrust.repositories.AppUsersRepository;
 import com.mani.sheltertrust.service.AppUsersService;
 import com.mani.sheltertrust.service.ShelterInventoryService;
@@ -20,6 +22,8 @@ import org.springframework.stereotype.Component;
 
 import java.net.URI;
 import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
@@ -38,14 +42,16 @@ class DemoData implements ApplicationRunner {
     private final AppUsersService accounts;
     private final ShelterService shelters;
     private final ShelterInventoryService inventory;
+    private final LocationMode locationMode;
 
     DemoData(Environment environment, AppUsersRepository users, AppUsersService accounts, ShelterService shelters,
-             ShelterInventoryService inventory) {
+             ShelterInventoryService inventory, LocationMode locationMode) {
         this.environment = environment;
         this.users = users;
         this.accounts = accounts;
         this.shelters = shelters;
         this.inventory = inventory;
+        this.locationMode = locationMode;
     }
 
     @Override
@@ -53,30 +59,51 @@ class DemoData implements ApplicationRunner {
         requireLocalDatabase();
         String outreach = password("DEMO_OUTREACH_PASSWORD");
         List<String> coordinatorPasswords = SHELTERS.stream().map(shelter -> password(shelter.passwordVariable())).toList();
+        List<ShelterRequest> locations = SHELTERS.stream().map(this::demoLocation).toList();
         account("outreach@demo.example.test", "Demo Outreach Worker", Role.OUTREACH_WORKER, outreach);
         for (int i = 0; i < SHELTERS.size(); i++) {
-            createShelter(SHELTERS.get(i), coordinatorPasswords.get(i));
+            createShelter(SHELTERS.get(i), coordinatorPasswords.get(i), locations.get(i));
         }
     }
 
-    private void createShelter(DemoShelter demo, String password) {
+    private void createShelter(DemoShelter demo, String password, ShelterRequest location) {
         UUID owner = account("shelter-" + demo.code() + "@demo.example.test", demo.name() + " Coordinator",
                 Role.COORDINATOR, password);
         UUID shelter;
         try {
             var existing = shelters.getMine(owner);
-            if (!existing.name().equals(demo.name()) || !existing.location().equals(demo.name())) {
+            if (!existing.name().equals(location.name()) || !existing.location().equals(location.location())
+                    || !Objects.equals(existing.latitude(), location.latitude())
+                    || !Objects.equals(existing.longitude(), location.longitude())) {
                 throw new IllegalStateException("Demo coordinator is already assigned to a different shelter");
             }
             shelter = existing.id();
         } catch (ResourceNotFoundException missing) {
-            shelter = shelters.registerShelter(owner,
-                    new ShelterRequest(demo.name(), demo.name(), true, demo.toilets(), demo.accessible())).id();
+            shelter = shelters.registerShelter(owner, location).id();
         }
         try {
             inventory.getForCoordinator(shelter, owner);
         } catch (ResourceNotFoundException missing) {
             inventory.createInventory(shelter, owner, new ShelterInventoryRequest(demo.beds(), demo.blankets()));
+        }
+    }
+
+    private ShelterRequest demoLocation(DemoShelter demo) {
+        if (!locationMode.aws()) {
+            return new ShelterRequest(demo.name(), demo.name(), true, demo.toilets(), demo.accessible());
+        }
+        String prefix = "DEMO_SHELTER_" + demo.code().toUpperCase(Locale.ROOT) + "_";
+        String address = environment.getProperty(prefix + "ADDRESS", "").strip();
+        try {
+            GeoPoint point = new GeoPoint(Double.parseDouble(environment.getProperty(prefix + "LATITUDE", "")),
+                    Double.parseDouble(environment.getProperty(prefix + "LONGITUDE", "")));
+            if (address.isBlank() || address.length() > 255) {
+                throw new IllegalArgumentException();
+            }
+            return new ShelterRequest("Fictional " + demo.name(), address, true, demo.toilets(), demo.accessible(),
+                    point.latitude(), point.longitude());
+        } catch (IllegalArgumentException malformed) {
+            throw new IllegalStateException("Set verified " + prefix + "ADDRESS, LATITUDE and LONGITUDE for AWS demo mode");
         }
     }
 

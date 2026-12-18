@@ -65,10 +65,11 @@ public class PlanQueryService {
         var projection = new AllocationPlanResponse(currentDemand.getId(), plan.getId(), plan.getStatus(), proposalDemand,
                 plan.getBaselinePeople(), projected, projected - plan.getBaselinePeople(),
                 proposalDemand - projected, plan.getProposalWheelchairUsers() - wheelchair,
-                coverage, allocations, transfers);
+                coverage, allocations, transfers, plan.getDistanceSource());
         return new AllocationPlanDetails(projection, progress,
                 progress.allocations().stream().mapToInt(AllocationCommitment::reservedBeds).sum(),
                 progress.allocations().stream().mapToInt(AllocationCommitment::pendingBeds).sum(),
-                currentDemand.getTotalPeople(), currentDemand.getWheelchairUsers(), plan.isProposalDemandEstimated());
+                currentDemand.getTotalPeople(), currentDemand.getWheelchairUsers(), plan.isProposalDemandEstimated(),
+                work.routingMatches());
     }
 }

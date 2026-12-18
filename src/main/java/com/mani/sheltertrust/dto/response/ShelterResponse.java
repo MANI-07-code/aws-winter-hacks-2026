@@ -15,11 +15,13 @@ public record ShelterResponse(
         boolean hasToilets,
         boolean wheelchairAccessible,
         @NotNull UUID coordinatorId,
-        @NotNull Instant updatedAt
+        @NotNull Instant updatedAt,
+        Double latitude,
+        Double longitude
 ) {
     public static ShelterResponse from(Shelter shelter) {
         return new ShelterResponse(shelter.getId(), shelter.getName(), shelter.getLocation(),
                 shelter.getHasWater(), shelter.getHasToilets(), shelter.getWheelchairAccessible(),
-                shelter.getCoordinator().getId(), shelter.getUpdatedAt());
+                shelter.getCoordinator().getId(), shelter.getUpdatedAt(), shelter.getLatitude(), shelter.getLongitude());
     }
 }

@@ -1,7 +1,9 @@
 package com.mani.sheltertrust.dto.response;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.mani.sheltertrust.enums.PlanStatus;
 import com.mani.sheltertrust.enums.TransferStatus;
+import com.mani.sheltertrust.location.DistanceSource;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -19,11 +21,17 @@ public record AllocationPlanResponse(
         int unmetWheelchairRequirements,
         BigDecimal accommodationCoveragePercent,
         List<ShelterAllocation> allocations,
-        List<ProposedTransfer> transfers
+        List<ProposedTransfer> transfers,
+        DistanceSource distanceSource
 ) {
     public AllocationPlanResponse {
         allocations = List.copyOf(allocations);
         transfers = List.copyOf(transfers);
+    }
+
+    @JsonProperty("distanceAttributionUrl")
+    public String distanceAttributionUrl() {
+        return distanceSource == DistanceSource.AWS_ROAD ? DistanceSource.AWS_ATTRIBUTION : null;
     }
 
     public record ShelterAllocation(UUID shelterId, String shelterName, int people, int wheelchairUsers,

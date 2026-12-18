@@ -13,6 +13,7 @@ import com.mani.sheltertrust.exception.InvalidBusinessOperationException;
 import com.mani.sheltertrust.exception.UnauthorizedOperationException;
 import com.mani.sheltertrust.repositories.AssistanceRequestRepository;
 import com.mani.sheltertrust.service.PlanWorkflow.Work;
+import com.mani.sheltertrust.location.LocationFailure;
 import jakarta.validation.constraints.NotNull;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -90,6 +91,10 @@ public class AllocationApprovalService {
         shelters.lockAndRequireCurrentCoordinator(shelterId, coordinatorId);
         if (work.plan().getStatus() == PlanStatus.SUPERSEDED) {
             throw new InvalidBusinessOperationException("A superseded plan cannot be accepted");
+        }
+        if (work.plan().getStatus() == PlanStatus.PROPOSED && !work.routingMatches(locked)) {
+            throw new LocationFailure(LocationFailure.Kind.LOCATION_STALE,
+                    "The proposal has missing or changed locations. Generate a new proposal.");
         }
         if (alreadyAccepted != null) {
             return work.response();

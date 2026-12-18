@@ -1,12 +1,16 @@
 package com.mani.sheltertrust.entities;
 
 import com.mani.sheltertrust.enums.PlanStatus;
+import com.mani.sheltertrust.location.DistanceSource;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 import jakarta.persistence.*;
 import jakarta.validation.constraints.*;
 import lombok.*;
 
 import java.time.Instant;
 import java.util.UUID;
+import java.util.Map;
 
 @Entity
 @Table(name = "allocation_plan")
@@ -46,6 +50,14 @@ public class AllocationPlan {
     @Setter(AccessLevel.NONE)
     @Column(name = "proposal_demand_estimated", nullable = false, updatable = false)
     private boolean proposalDemandEstimated;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "distance_source", nullable = false, updatable = false, length = 20)
+    private DistanceSource distanceSource = DistanceSource.SIMULATED;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "routing_inputs", columnDefinition = "jsonb", updatable = false)
+    private Map<String, String> routingInputs;
 
     @NotNull(message = "Plan status is required")
     @Enumerated(EnumType.STRING)

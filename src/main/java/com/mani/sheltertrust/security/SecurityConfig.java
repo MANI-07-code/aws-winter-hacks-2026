@@ -60,7 +60,9 @@ public class SecurityConfig {
                         auth.requestMatchers(HttpMethod.GET, docs).permitAll()
                                 .requestMatchers(HttpMethod.HEAD, docs).permitAll();
                     }
-                    auth.requestMatchers(HttpMethod.GET, "/api/shelters").hasRole(WORKER)
+                    auth.requestMatchers(HttpMethod.POST, "/api/locations/geocode", "/api/locations/reverse-geocode")
+                            .hasAnyRole(WORKER, COORDINATOR)
+                            .requestMatchers(HttpMethod.GET, "/api/shelters").hasRole(WORKER)
                             .requestMatchers(HttpMethod.HEAD, "/api/shelters").hasRole(WORKER)
                             .requestMatchers("/api/assistance-requests", "/api/assistance-requests/**",
                                     "/api/allocation-plans/**").hasRole(WORKER)

@@ -1,6 +1,10 @@
 package com.mani.sheltertrust.allocation;
 
+import com.mani.sheltertrust.allocation.DistanceProvider.Leg;
 import com.mani.sheltertrust.allocation.MinimumCostFlow.Cost;
+import com.mani.sheltertrust.location.DistanceSource;
+import com.mani.sheltertrust.location.GeoPoint;
+import com.mani.sheltertrust.location.RoutingLocation;
 import com.mani.sheltertrust.allocation.MinimumCostFlow.Edge;
 import com.mani.sheltertrust.exception.InvalidBusinessOperationException;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -12,6 +16,9 @@ import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -39,14 +46,24 @@ public class AllocationEngine {
     }
 
     public Result calculate(String origin, int totalPeople, int wheelchairUsers, List<ShelterSnapshot> inventory) {
+        return calculate(new RoutingLocation(origin, null), totalPeople, wheelchairUsers, inventory);
+    }
+
+    public DistanceSource distanceSource() {
+        return distances.source();
+    }
+
+    public Result calculate(RoutingLocation origin, int totalPeople, int wheelchairUsers, List<ShelterSnapshot> inventory) {
         if (totalPeople <= 0 || wheelchairUsers < 0 || wheelchairUsers > totalPeople) {
             throw new IllegalArgumentException("Invalid accommodation demand");
         }
 
         checkGraphSize(inventory);
-        List<Candidate> candidates = inventory.stream()
-                .filter(ShelterSnapshot::eligible)
-                .map(stock -> new Candidate(stock, distance(origin, stock.location())))
+        List<ShelterSnapshot> eligible = inventory.stream().filter(ShelterSnapshot::eligible)
+                .sorted(Comparator.comparing(ShelterSnapshot::id)).toList();
+        Map<Leg, BigDecimal> road = distances.distances(requiredLegs(origin, eligible));
+        List<Candidate> candidates = eligible.stream()
+                .map(stock -> new Candidate(stock, distance(road, new Leg(origin, stock.routingLocation()))))
                 .sorted(Comparator.comparing(Candidate::distanceKm).thenComparing(candidate -> candidate.stock().id()))
                 .toList();
 
@@ -91,7 +108,7 @@ public class AllocationEngine {
                 ShelterSnapshot recipient = candidates.get(j).stock();
                 int capacity = Math.min(donor.transferableBlankets(), recipient.blanketShortage());
                 if (i != j && capacity > 0) {
-                    long cents = hundredths(distance(donor.location(), recipient.location()));
+                    long cents = hundredths(distance(road, new Leg(donor.routingLocation(), recipient.routingLocation())));
                     Edge edge = flow.connect(shelters + i, 2 * shelters + j, capacity, new Cost(0, 1, 0, cents));
                     routes.add(new Route(donor.id(), recipient.id(), edge));
                 }
@@ -161,8 +178,21 @@ public class AllocationEngine {
         return (int) Math.min(totalPeople, Math.min(capacity, accessibleCapacity + otherPeople));
     }
 
-    private BigDecimal distance(String origin, String destination) {
-        BigDecimal distance = Objects.requireNonNull(distances.distanceKm(origin, destination),
+    private static Set<Leg> requiredLegs(RoutingLocation origin, List<ShelterSnapshot> eligible) {
+        Set<Leg> legs = new LinkedHashSet<>();
+        eligible.forEach(stock -> legs.add(new Leg(origin, stock.routingLocation())));
+        List<ShelterSnapshot> recipients = eligible.stream().filter(stock -> stock.blanketShortage() > 0).toList();
+        for (ShelterSnapshot donor : eligible) {
+            if (donor.transferableBlankets() > 0) {
+                recipients.stream().filter(stock -> !donor.id().equals(stock.id()))
+                        .forEach(stock -> legs.add(new Leg(donor.routingLocation(), stock.routingLocation())));
+            }
+        }
+        return legs;
+    }
+
+    private static BigDecimal distance(Map<Leg, BigDecimal> road, Leg leg) {
+        BigDecimal distance = Objects.requireNonNull(road.get(leg),
                 "Distance provider must supply a distance");
         if (distance.signum() < 0 || distance.compareTo(MAX_DISTANCE) > 0) {
             throw new IllegalArgumentException("Distance must be between 0 and " + MAX_DISTANCE + " km");
@@ -176,7 +206,17 @@ public class AllocationEngine {
 
     public record ShelterSnapshot(UUID id, String location, boolean hasWater, boolean hasToilets,
                                   boolean wheelchairAccessible, int availableBeds, int availableBlankets,
-                                  int usableCapacity, int transferableBlankets) {
+                                  int usableCapacity, int transferableBlankets, GeoPoint point) {
+        public ShelterSnapshot(UUID id, String location, boolean hasWater, boolean hasToilets, boolean wheelchairAccessible,
+                               int availableBeds, int availableBlankets, int usableCapacity, int transferableBlankets) {
+            this(id, location, hasWater, hasToilets, wheelchairAccessible, availableBeds, availableBlankets,
+                    usableCapacity, transferableBlankets, null);
+        }
+
+        public RoutingLocation routingLocation() {
+            return new RoutingLocation(location, point);
+        }
+
         boolean eligible() {
             return hasWater && hasToilets;
         }

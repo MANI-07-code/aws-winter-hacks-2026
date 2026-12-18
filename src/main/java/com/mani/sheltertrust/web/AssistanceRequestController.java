@@ -1,6 +1,7 @@
 package com.mani.sheltertrust.web;
 
 import com.mani.sheltertrust.dto.request.CreateAssistanceRequest;
+import com.mani.sheltertrust.dto.request.RequestLocationUpdate;
 import com.mani.sheltertrust.dto.response.AssistanceRequestResponse;
 import com.mani.sheltertrust.service.AssistanceRequestService;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
@@ -35,6 +36,12 @@ public class AssistanceRequestController {
     @GetMapping
     public List<AssistanceRequestResponse> list(@AuthenticationPrincipal Jwt principal) {
         return requests.listRequestsByWorker(Actor.id(principal));
+    }
+
+    @PutMapping("/{id}/location")
+    public AssistanceRequestResponse updateLocation(@AuthenticationPrincipal Jwt principal, @PathVariable UUID id,
+                                                   @Valid @RequestBody RequestLocationUpdate request) {
+        return requests.updateOwnLocation(id, Actor.id(principal), request);
     }
 
     @GetMapping("/{id}")

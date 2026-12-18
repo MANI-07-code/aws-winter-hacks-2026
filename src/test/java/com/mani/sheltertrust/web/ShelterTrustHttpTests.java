@@ -1,6 +1,8 @@
 package com.mani.sheltertrust.web;
 
 import com.mani.sheltertrust.dto.request.CreateAppUserRequest;
+import com.mani.sheltertrust.allocation.DistanceProvider;
+import com.mani.sheltertrust.location.DistanceSource;
 import com.mani.sheltertrust.enums.Role;
 import com.mani.sheltertrust.exception.DuplicateResourceException;
 import com.mani.sheltertrust.repositories.AppUsersRepository;
@@ -64,6 +66,7 @@ class ShelterTrustHttpTests {
 
     @LocalServerPort private int port;
     @Autowired private AppUsersService accounts;
+    @Autowired private DistanceProvider distanceProvider;
     @MockitoSpyBean private AppUsersRepository appUsers;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private ObjectMapper json;
@@ -204,6 +207,51 @@ class ShelterTrustHttpTests {
         assertThat(Long.parseLong(limited.headers.firstValue("Retry-After").orElseThrow())).isBetween(1L, 600L);
         assertNoCredentials(limited, user.password);
         login(createUser(Role.OUTREACH_WORKER, true));
+    }
+
+    @Test
+    void locationEndpointsRequireBearerAndValidateBothRolesInSimulatedMode() throws Exception {
+        assertThat(distanceProvider.source()).isEqualTo(DistanceSource.SIMULATED);
+        String geocode = "/api/locations/geocode";
+        String reverse = "/api/locations/reverse-geocode";
+        String worker = login(createUser(Role.OUTREACH_WORKER, true));
+        String coordinator = login(createUser(Role.COORDINATOR, true));
+        expect(post(geocode, null, Map.of("address", "Example")), 401);
+        expect(post(reverse, null, Map.of("latitude", 0, "longitude", 0)), 401);
+        for (String token : List.of(worker, coordinator)) {
+            assertError(expect(post(geocode, token, Map.of("address", "Example")), 503), "LOCATION_DISABLED", geocode);
+            assertError(expect(post(reverse, token, Map.of("latitude", 0, "longitude", 0)), 503), "LOCATION_DISABLED", reverse);
+            expect(post(geocode, token, Map.of("address", " ")), 400);
+            expect(post(geocode, token, Map.of("address", "x".repeat(201))), 400);
+            expect(post(reverse, token, Map.of("latitude", 91, "longitude", 0)), 400);
+            expect(post(reverse, token, Map.of("latitude", 0)), 400);
+        }
+    }
+
+    @Test
+    void coordinatesArePersistedAndOnlyTheWorkerCanCorrectRequestLocation() throws Exception {
+        String worker = login(createUser(Role.OUTREACH_WORKER, true));
+        String other = login(createUser(Role.OUTREACH_WORKER, true));
+        String coordinator = login(createUser(Role.COORDINATOR, true));
+        var requestBody = new java.util.HashMap<String, Object>(demand(4, 0, 0));
+        requestBody.put("latitude", 14.25);
+        expect(post(REQUESTS, worker, requestBody), 400);
+        requestBody.put("longitude", 77.5);
+        var created = expect(post(REQUESTS, worker, requestBody), 201).body;
+        assertThat(created.path("latitude").asDouble()).isEqualTo(14.25);
+        assertThat(created.path("longitude").asDouble()).isEqualTo(77.5);
+        String request = REQUESTS + "/" + created.path("id").asText();
+        var correction = Map.of("location", "Corrected hall", "latitude", 0, "longitude", 75);
+        expect(put(request + "/location", other, correction), 404);
+        expect(put(request + "/location", coordinator, correction), 403);
+        expect(put(request + "/location", worker, correction), 200);
+        assertThat(expect(get(request, worker), 200).body.path("latitude").asDouble()).isZero();
+
+        var shelterBody = new java.util.HashMap<>(shelterBody("Verified shelter", true, true));
+        shelterBody.put("latitude", 14.25);
+        shelterBody.put("longitude", 78.75);
+        expect(post(SHELTERS, coordinator, shelterBody), 201);
+        assertThat(expect(get(SHELTERS + "/me", coordinator), 200).body.path("longitude").asDouble()).isEqualTo(78.75);
     }
 
     @Test

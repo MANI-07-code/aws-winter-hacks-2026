@@ -19,6 +19,7 @@ import com.mani.sheltertrust.repositories.AllocationPlanRepository;
 import com.mani.sheltertrust.repositories.AllocationRepository;
 import com.mani.sheltertrust.repositories.AssistanceRequestRepository;
 import com.mani.sheltertrust.repositories.ResourceTransferRepository;
+import com.mani.sheltertrust.location.RoutingLocation;
 import jakarta.persistence.EntityManager;
 import org.springframework.stereotype.Component;
 
@@ -26,6 +27,8 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.HashMap;
+import java.util.Objects;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.TreeSet;
@@ -137,6 +140,27 @@ class PlanWorkflow {
     }
 
     record Work(AssistanceRequest request, AllocationPlan plan, List<Allocation> allocations, List<ResourceTransfer> transfers) {
+        boolean routingMatches(Map<UUID, Shelter> participants) {
+            var saved = plan.getRoutingInputs();
+            var origin = new RoutingLocation(request.getLocation(), request.getLatitude(), request.getLongitude());
+            return saved != null && Objects.equals(saved.get("request"), origin.snapshot())
+                    && participants.entrySet().stream().allMatch(entry -> {
+                        Shelter shelter = entry.getValue();
+                        var location = new RoutingLocation(shelter.getLocation(), shelter.getLatitude(), shelter.getLongitude());
+                        return Objects.equals(saved.get(entry.getKey().toString()), location.snapshot());
+                    });
+        }
+
+        boolean routingMatches() {
+            Map<UUID, Shelter> participants = new HashMap<>();
+            allocations.forEach(row -> participants.put(row.getShelter().getId(), row.getShelter()));
+            transfers.forEach(row -> {
+                participants.put(row.getDonor().getId(), row.getDonor());
+                participants.put(row.getRecipient().getId(), row.getRecipient());
+            });
+            return routingMatches(participants);
+        }
+
         TreeSet<UUID> shelterIds() {
             TreeSet<UUID> ids = new TreeSet<>();
             allocations.forEach(allocation -> ids.add(allocation.getShelter().getId()));

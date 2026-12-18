@@ -14,6 +14,7 @@ import com.mani.sheltertrust.repositories.AllocationRepository;
 import com.mani.sheltertrust.repositories.AppUsersRepository;
 import com.mani.sheltertrust.repositories.ResourceTransferRepository;
 import com.mani.sheltertrust.repositories.ShelterRepository;
+import com.mani.sheltertrust.location.LocationMode;
 import jakarta.persistence.EntityManager;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
@@ -23,6 +24,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -41,14 +43,16 @@ public class ShelterService {
     private final AllocationRepository allocations;
     private final ResourceTransferRepository transfers;
     private final EntityManager entityManager;
+    private final LocationMode locationMode;
 
     public ShelterService(ShelterRepository shelters, AppUsersRepository users, AllocationRepository allocations,
-                          ResourceTransferRepository transfers, EntityManager entityManager) {
+                          ResourceTransferRepository transfers, EntityManager entityManager, LocationMode locationMode) {
         this.shelters = shelters;
         this.users = users;
         this.allocations = allocations;
         this.transfers = transfers;
         this.entityManager = entityManager;
+        this.locationMode = locationMode;
     }
 
     @Transactional
@@ -62,8 +66,11 @@ public class ShelterService {
             throw new DuplicateResourceException(DUPLICATE_COORDINATOR);
         }
 
+        locationMode.requireCoordinates(request.latitude(), request.longitude());
         Shelter shelter = new Shelter();
         shelter.setCoordinator(users.getReferenceById(coordinatorId));
+        shelter.setLatitude(request.latitude());
+        shelter.setLongitude(request.longitude());
         applyInformation(shelter, request);
         try {
             Shelter saved = shelters.saveAndFlush(shelter);
@@ -109,7 +116,18 @@ public class ShelterService {
         if (!request.wheelchairAccessible() && allocations.hasCommittedAllocations(shelterId, COMMITTED_PLANS, 1)) {
             throw new InvalidBusinessOperationException("Wheelchair accessibility is required for existing commitments");
         }
+        boolean sameAddress = Objects.equals(shelter.getLocation(), request.location());
+        Double latitude = sameAddress && request.latitude() == null ? shelter.getLatitude() : request.latitude();
+        Double longitude = sameAddress && request.longitude() == null ? shelter.getLongitude() : request.longitude();
+        locationMode.requireCoordinates(latitude, longitude);
+        if ((!sameAddress || !Objects.equals(latitude, shelter.getLatitude()) || !Objects.equals(longitude, shelter.getLongitude()))
+                && (allocations.hasCommittedAllocations(shelterId, Set.of(PlanStatus.APPROVED), 0)
+                || transfers.hasExecutingTransfers(shelterId, EXECUTING_TRANSFERS))) {
+            throw new InvalidBusinessOperationException("The shelter location is required for an active approved workflow");
+        }
         applyInformation(shelter, request);
+        shelter.setLatitude(latitude);
+        shelter.setLongitude(longitude);
         shelters.flush();
         return ShelterResponse.from(shelter);
     }

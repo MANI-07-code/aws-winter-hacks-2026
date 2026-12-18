@@ -1,6 +1,7 @@
 package com.mani.sheltertrust.web;
 
 import com.mani.sheltertrust.dto.response.ApiError;
+import com.mani.sheltertrust.location.LocationFailure;
 import com.mani.sheltertrust.security.LoginRateLimiter;
 import com.mani.sheltertrust.dto.response.ApiError.FieldViolation;
 import com.mani.sheltertrust.exception.DuplicateResourceException;
@@ -99,6 +100,18 @@ public class GlobalExceptionHandler {
                 .header("Retry-After", Long.toString(failure.retryAfterSeconds()))
                 .body(ApiError.of(HttpStatus.TOO_MANY_REQUESTS, "LOGIN_RATE_LIMITED",
                         "Too many login attempts. Try again later", request));
+    }
+
+    @ExceptionHandler(LocationFailure.class)
+    ResponseEntity<ApiError> location(LocationFailure failure, HttpServletRequest request) {
+        HttpStatus status = switch (failure.kind()) {
+            case COORDINATES_REQUIRED, ROUTE_UNREACHABLE, LOCATION_LIMIT_EXCEEDED -> HttpStatus.UNPROCESSABLE_ENTITY;
+            case LOCATION_STALE -> HttpStatus.CONFLICT;
+            case LOCATION_THROTTLED -> HttpStatus.TOO_MANY_REQUESTS;
+            case LOCATION_TIMEOUT -> HttpStatus.GATEWAY_TIMEOUT;
+            case LOCATION_DISABLED, LOCATION_UNAVAILABLE -> HttpStatus.SERVICE_UNAVAILABLE;
+        };
+        return error(status, failure.kind().name(), failure.getMessage(), request);
     }
 
     @ExceptionHandler(Exception.class)

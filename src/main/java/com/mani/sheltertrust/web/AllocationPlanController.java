@@ -7,6 +7,8 @@ import com.mani.sheltertrust.service.PlanQueryService;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
@@ -27,9 +29,9 @@ public class AllocationPlanController {
     }
 
     @PostMapping("/api/assistance-requests/{requestId}/plans")
-    @ResponseStatus(HttpStatus.CREATED)
-    public AllocationPlanResponse generate(@AuthenticationPrincipal Jwt principal, @PathVariable UUID requestId) {
-        return plans.generatePlan(requestId, Actor.id(principal));
+    public ResponseEntity<AllocationPlanResponse> generate(@AuthenticationPrincipal Jwt principal, @PathVariable UUID requestId) {
+        return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore())
+                .body(plans.generatePlan(requestId, Actor.id(principal)));
     }
 
     @GetMapping("/api/assistance-requests/{requestId}/plans")

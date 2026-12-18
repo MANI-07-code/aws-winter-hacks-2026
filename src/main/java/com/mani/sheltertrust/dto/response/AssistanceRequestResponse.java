@@ -18,11 +18,14 @@ public record AssistanceRequestResponse(
         @PositiveOrZero int wheelchairUsers,
         @PositiveOrZero Integer availableVehicles,
         String additionalNotes,
-        @NotNull Instant createdAt
+        @NotNull Instant createdAt,
+        Double latitude,
+        Double longitude
 ) {
     public static AssistanceRequestResponse from(AssistanceRequest request) {
         return new AssistanceRequestResponse(request.getId(), request.getWorker().getId(), request.getLocation(),
                 request.getTotalPeople(), request.getElderlyCount(), request.getWheelchairUsers(),
-                request.getAvailableVehicles(), request.getAdditionalNotes(), request.getCreatedAt());
+                request.getAvailableVehicles(), request.getAdditionalNotes(), request.getCreatedAt(),
+                request.getLatitude(), request.getLongitude());
     }
 }

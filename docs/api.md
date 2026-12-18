@@ -102,6 +102,44 @@ The shelter and inventory update routes use the same bodies as their creation ro
 
 401 means invalid login or Bearer authentication. 403 means the role or ownership check failed. Requests and plans owned by someone else can return 404 so the API does not disclose their existence. 409 means duplicate resources or a business conflict such as insufficient stock or an illegal transition. A throttled login returns 429 with `Retry-After`. If the database role lookup for a valid Bearer token is unavailable, authentication fails closed with `503 AUTHENTICATION_UNAVAILABLE`. Unexpected failures return a generic 500.
 
+### Verified locations and routing
+
+Shelter registration and update keep `location` as a required address or site label (up to 255 characters). Assistance requests keep a required `location` description (up to 500 characters). Both accept optional top-level `latitude` and `longitude` numbers in simulated mode. AWS mode requires a verified pair for new records and eligible shelters used by a plan. The ranges are inclusive, latitude −90 to 90 and longitude −180 to 180. Both values must be finite. Zero is a valid coordinate. Legacy records can have two null values. Inventory requests are unchanged.
+
+A coordinator sets their own shelter location with `PUT /api/shelters/{id}`. A full shelter update with the same address and omitted coordinates keeps its existing pair. An address change in AWS mode requires a new verified pair. A worker can correct their own request with `PUT /api/assistance-requests/{id}/location` and `{"location":"Verified intake point","latitude":<number>,"longitude":<number>}`. Shelter and request responses include the stored pair. The client should submit a location only after the user confirms it. For browser geolocation, ask permission immediately before use, let the user verify that the point represents the assistance location, and submit only that point. Enter site addresses or landmarks and omit names or case details from geocoding requests.
+
+Both location lookups require a Bearer JWT for an outreach worker or coordinator. The endpoints use JSON POST bodies so site locations and search text stay out of request URLs.
+
+| Endpoint | Body | HTTP 200 response |
+| --- | --- | --- |
+| `POST /api/locations/geocode` | `{"address":"New Delhi Railway Station, Delhi, India"}` | `candidates` and `attributionUrl`. Each candidate has `formattedAddress`, `latitude`, `longitude`, and a provider `placeId` when present. |
+| `POST /api/locations/reverse-geocode` | `{"latitude":<number>,"longitude":<number>}` | The original `latitude` and `longitude`, `candidates` with their own matched coordinates, and `attributionUrl`. |
+
+Addresses must have 1–200 characters and contain no control characters. Up to five AWS candidates are returned. The API leaves selection to the caller. An empty `candidates` array means no match. Reverse geocoding preserves the input coordinates so a user can supply a verified description. A no-match forward response has this shape.
+
+```json
+{
+  "candidates": [],
+  "attributionUrl": "https://docs.aws.amazon.com/location/latest/developerguide/data-attribution.html"
+}
+```
+
+Plan generation returns `distanceSource` with `AWS_ROAD` or `SIMULATED`. Generated allocation `distanceKm` is in kilometers rounded to two decimals. AWS uses directional car routes optimized for shortest road distance. The engine still prioritizes maximum accommodation, wheelchair placement, fewer transferred blankets, shorter placement distance, then shorter transfer distance, with deterministic ordering. AWS measurements are returned on generation with `Cache-Control: no-store`. History retains the allocation, its source, and routing input fingerprints. AWS road measurements are transient, so historical AWS `distanceKm` is null. Simulated measurements remain stored. Display the provided attribution link wherever AWS location results are used. [AWS attribution and data sources](https://docs.aws.amazon.com/location/latest/developerguide/data-attribution.html) · [AWS Service Terms §82](https://aws.amazon.com/service-terms/)
+
+Plan detail and history include `routingInputsCurrent`. A proposed plan with changed request or participating shelter locations must be regenerated before approvals can continue. V5 preserves old plans and labels their original distances `SIMULATED`. Legacy proposals without routing inputs also require regeneration. Previously approved and confirmed workflows retain their existing status. An approved workflow in progress blocks moves of participating shelters until the workflow no longer needs those locations.
+
+| Status | Location error |
+| --- | --- |
+| 400 | Invalid or incomplete coordinate pair, missing address or format errors |
+| 401 / 403 | Missing or invalid credentials / role or ownership denied |
+| 409 | `LOCATION_STALE` when a proposal has stale inputs or planning state changed during routing |
+| 422 | `COORDINATES_REQUIRED`, `ROUTE_UNREACHABLE`, or `LOCATION_LIMIT_EXCEEDED` |
+| 429 | `LOCATION_THROTTLED`, including AWS throttling and local limits |
+| 503 | `LOCATION_DISABLED` for geocoding in simulated mode or `LOCATION_UNAVAILABLE` for provider failures |
+| 504 | `LOCATION_TIMEOUT` |
+
+A required route that fails prevents proposal persistence. The service does not add a zero-distance route or use simulated inputs in AWS mode. Requests use AWS Places `IntendedUse=Storage` so the selected result can be persisted where AWS permits it. See the [AWS setup and opt-in smoke procedure](location-smoke.md) for region, permissions, operational limits, and the fictional demo.
+
 ### Historical plan demand
 
 In plan detail and history, `projection.totalPeople`, coverage, and unmet counts use the proposal-time demand. `currentTotalPeople` and `currentWheelchairUsers` show the current request. Approval still validates allocations against current demand.
@@ -110,7 +148,7 @@ V4 flags pre-existing plans as `proposalDemandEstimated: true`. Those plans did 
 
 ### Demo
 
-With both demo switches enabled, the provisioner creates missing accounts and shelters and leaves existing records and passwords intact. It never runs by default. The accounts are `outreach@demo.example.test`, `shelter-a@demo.example.test`, `shelter-b@demo.example.test`, and `shelter-c@demo.example.test`. Shelter A starts with 15 beds and 5 blankets, B with 10 beds and 30 blankets, and C with 12 beds and 12 blankets and unavailable toilets. Distances use the simulated provider.
+With both demo switches enabled, the provisioner creates missing accounts and shelters and leaves existing records and passwords intact. It never runs by default. The accounts are `outreach@demo.example.test`, `shelter-a@demo.example.test`, `shelter-b@demo.example.test`, and `shelter-c@demo.example.test`. Shelter A starts with 15 beds and 5 blankets, B with 10 beds and 30 blankets, and C with 12 beds and 12 blankets and unavailable toilets. The default demo uses the simulated provider. The optional AWS demo uses verified locations configured by the operator and labels the shelters fictional.
 
 Log in as the outreach worker, submit the sample request, and generate its proposal. Obtain item IDs from the plan detail or signed-in coordinator dashboard. Have A and B accept their allocations, A accept the incoming transfer and B accept the outgoing transfer with transportation confirmed. B then dispatches and A confirms receipt. The plan detail distinguishes projection, pending beds, and physically backed commitments. Confirmation secures resources without recording physical arrivals.
 
