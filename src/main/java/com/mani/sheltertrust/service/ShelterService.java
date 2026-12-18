@@ -2,13 +2,19 @@ package com.mani.sheltertrust.service;
 
 import com.mani.sheltertrust.dto.request.ShelterRequest;
 import com.mani.sheltertrust.dto.response.ShelterResponse;
-import com.mani.sheltertrust.entities.AppUsers;
 import com.mani.sheltertrust.entities.Shelter;
+import com.mani.sheltertrust.enums.PlanStatus;
 import com.mani.sheltertrust.enums.Role;
+import com.mani.sheltertrust.enums.TransferStatus;
 import com.mani.sheltertrust.exception.DuplicateResourceException;
+import com.mani.sheltertrust.exception.InvalidBusinessOperationException;
 import com.mani.sheltertrust.exception.ResourceNotFoundException;
 import com.mani.sheltertrust.exception.UnauthorizedOperationException;
+import com.mani.sheltertrust.repositories.AllocationRepository;
+import com.mani.sheltertrust.repositories.AppUsersRepository;
+import com.mani.sheltertrust.repositories.ResourceTransferRepository;
 import com.mani.sheltertrust.repositories.ShelterRepository;
+import jakarta.persistence.EntityManager;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -17,6 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
@@ -26,26 +33,41 @@ public class ShelterService {
     private static final String DUPLICATE_COORDINATOR = "Coordinator already manages a shelter";
 
     private final ShelterRepository shelters;
-    private final AppUsersService users;
+    private static final Set<PlanStatus> COMMITTED_PLANS = Set.of(PlanStatus.APPROVED, PlanStatus.CONFIRMED);
+    private static final Set<TransferStatus> EXECUTING_TRANSFERS = Set.of(TransferStatus.INITIATED, TransferStatus.IN_TRANSIT);
 
-    public ShelterService(ShelterRepository shelters, AppUsersService users) {
+    private final AppUsersRepository users;
+    private final AllocationRepository allocations;
+    private final ResourceTransferRepository transfers;
+    private final EntityManager entityManager;
+
+    public ShelterService(ShelterRepository shelters, AppUsersRepository users, AllocationRepository allocations,
+                          ResourceTransferRepository transfers, EntityManager entityManager) {
         this.shelters = shelters;
         this.users = users;
+        this.allocations = allocations;
+        this.transfers = transfers;
+        this.entityManager = entityManager;
     }
 
     @Transactional
     public @Valid ShelterResponse registerShelter(@NotNull UUID coordinatorId, @NotNull @Valid ShelterRequest request) {
-        AppUsers coordinator = users.findUser(coordinatorId);
-        requireCoordinator(coordinator);
+        Role role = users.findCurrentRole(coordinatorId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found: " + coordinatorId));
+        if (role != Role.COORDINATOR) {
+            throw new UnauthorizedOperationException("Only coordinators can manage shelters");
+        }
         if (shelters.existsByCoordinatorId(coordinatorId)) {
             throw new DuplicateResourceException(DUPLICATE_COORDINATOR);
         }
 
         Shelter shelter = new Shelter();
-        shelter.setCoordinator(coordinator);
+        shelter.setCoordinator(users.getReferenceById(coordinatorId));
         applyInformation(shelter, request);
         try {
-            return ShelterResponse.from(shelters.saveAndFlush(shelter));
+            Shelter saved = shelters.saveAndFlush(shelter);
+            WorkflowLockOrder.inserted(WorkflowLockOrder.Row.SHELTER, saved.getId());
+            return ShelterResponse.from(saved);
         } catch (DataIntegrityViolationException failure) {
             throw DuplicateResourceException.translate(failure, DUPLICATE_COORDINATOR, "uq_shelter_coordinator");
         }
@@ -62,31 +84,47 @@ public class ShelterService {
     @Transactional
     public @Valid ShelterResponse updateShelter(@NotNull UUID shelterId, @NotNull UUID coordinatorId,
                                                 @NotNull @Valid ShelterRequest request) {
-        Shelter shelter = findOwnedShelter(shelterId, coordinatorId);
+        Shelter shelter = findOwnedShelterForUpdate(shelterId, coordinatorId);
+        if ((!request.hasWater() || !request.hasToilets())
+                && (allocations.hasCommittedAllocations(shelterId, COMMITTED_PLANS, 0)
+                || transfers.hasExecutingTransfers(shelterId, EXECUTING_TRANSFERS))) {
+            throw new InvalidBusinessOperationException("Facilities are required for existing commitments");
+        }
+        if (!request.wheelchairAccessible() && allocations.hasCommittedAllocations(shelterId, COMMITTED_PLANS, 1)) {
+            throw new InvalidBusinessOperationException("Wheelchair accessibility is required for existing commitments");
+        }
         applyInformation(shelter, request);
         shelters.flush();
         return ShelterResponse.from(shelter);
     }
 
-    Shelter findOwnedShelter(UUID shelterId, UUID coordinatorId) {
-        Shelter shelter = findShelter(shelterId);
-        AppUsers coordinator = shelter.getCoordinator();
-        if (!coordinatorId.equals(coordinator.getId())) {
+    Shelter findOwnedShelterForUpdate(UUID shelterId, UUID coordinatorId) {
+        Shelter shelter = lockShelter(shelterId);
+        requireCurrentCoordinator(shelterId, coordinatorId);
+        return shelter;
+    }
+
+    Shelter lockShelter(UUID shelterId) {
+        WorkflowLockOrder.beforeLock(WorkflowLockOrder.Row.SHELTER, shelterId);
+        Shelter shelter = shelters.findByIdForUpdate(shelterId)
+                .orElseThrow(() -> new ResourceNotFoundException("Shelter not found: " + shelterId));
+        entityManager.refresh(shelter);
+        return shelter;
+    }
+
+    void requireCurrentCoordinator(UUID shelterId, UUID actorId) {
+        if (!isCurrentCoordinator(shelterId, actorId)) {
             throw new UnauthorizedOperationException("Only the assigned coordinator can manage this shelter");
         }
-        requireCoordinator(coordinator);
-        return shelter;
+    }
+
+    boolean isCurrentCoordinator(UUID shelterId, UUID actorId) {
+        return shelters.findCurrentCoordinatorRole(shelterId, actorId).orElse(null) == Role.COORDINATOR;
     }
 
     private Shelter findShelter(UUID shelterId) {
         return shelters.findById(shelterId)
                 .orElseThrow(() -> new ResourceNotFoundException("Shelter not found: " + shelterId));
-    }
-
-    private static void requireCoordinator(AppUsers user) {
-        if (user.getRole() != Role.COORDINATOR) {
-            throw new UnauthorizedOperationException("Only coordinators can manage shelters");
-        }
     }
 
     private static void applyInformation(Shelter shelter, ShelterRequest request) {

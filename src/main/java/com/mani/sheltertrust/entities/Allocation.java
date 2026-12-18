@@ -60,6 +60,16 @@ public class Allocation {
     @Column(name = "approved_at")
     private Instant approvedAt;
 
+    @NotNull
+    @PositiveOrZero
+    @Column(name = "pending_beds", nullable = false)
+    private Integer pendingBeds = 0;
+
+    @AssertTrue(message = "Pending beds cannot exceed allocated people")
+    public boolean isPendingBedsValid() {
+        return pendingBeds == null || people == null || pendingBeds <= people;
+    }
+
     @AssertTrue(message = "Wheelchair users cannot exceed allocated people")
     public boolean isWheelchairCountValid() {
         return people == null || wheelchairUsers == null

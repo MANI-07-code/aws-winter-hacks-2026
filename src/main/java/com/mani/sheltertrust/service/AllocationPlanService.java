@@ -15,7 +15,6 @@ import com.mani.sheltertrust.enums.PlanStatus;
 import com.mani.sheltertrust.enums.Role;
 import com.mani.sheltertrust.exception.DuplicateResourceException;
 import com.mani.sheltertrust.exception.InvalidBusinessOperationException;
-import com.mani.sheltertrust.exception.ResourceNotFoundException;
 import com.mani.sheltertrust.exception.UnauthorizedOperationException;
 import com.mani.sheltertrust.repositories.AllocationPlanRepository;
 import com.mani.sheltertrust.repositories.AllocationRepository;
@@ -24,7 +23,6 @@ import com.mani.sheltertrust.repositories.ResourceTransferRepository;
 import com.mani.sheltertrust.repositories.ShelterInventoryRepository;
 import com.mani.sheltertrust.repositories.ShelterInventoryRepository.PlanningStock;
 import com.mani.sheltertrust.repositories.ShelterRepository;
-import jakarta.persistence.EntityManager;
 import jakarta.validation.constraints.NotNull;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
@@ -52,12 +50,12 @@ public class AllocationPlanService {
     private final ShelterInventoryRepository inventory;
     private final ShelterRepository shelters;
     private final AllocationEngine engine;
-    private final EntityManager entityManager;
+    private final PlanWorkflow workflow;
 
     public AllocationPlanService(AssistanceRequestRepository requests, AllocationPlanRepository plans,
                                  AllocationRepository allocations, ResourceTransferRepository transfers,
                                  ShelterInventoryRepository inventory, ShelterRepository shelters,
-                                 AllocationEngine engine, EntityManager entityManager) {
+                                 AllocationEngine engine, PlanWorkflow workflow) {
         this.requests = requests;
         this.plans = plans;
         this.allocations = allocations;
@@ -65,24 +63,20 @@ public class AllocationPlanService {
         this.inventory = inventory;
         this.shelters = shelters;
         this.engine = engine;
-        this.entityManager = entityManager;
+        this.workflow = workflow;
     }
 
     @Transactional
     public AllocationPlanResponse generatePlan(@NotNull UUID requestId, @NotNull UUID workerId) {
-        AssistanceRequest request = requests.findByIdForPlanning(requestId)
-                .orElseThrow(() -> new ResourceNotFoundException("Assistance request not found: " + requestId));
-        entityManager.refresh(request);
+        AssistanceRequest request = workflow.lockRequest(requestId);
         if (requests.findCurrentOwnerRole(requestId, workerId).orElse(null) != Role.OUTREACH_WORKER) {
             throw new UnauthorizedOperationException("Only the outreach worker who submitted the request can plan it");
         }
 
-        AllocationPlan existing = plans.findActiveForUpdate(requestId, ACTIVE_STATUSES).orElse(null);
-        if (existing != null) {
-            entityManager.refresh(existing);
-            if (existing.getStatus() != PlanStatus.PROPOSED) {
-                throw new InvalidBusinessOperationException("An approved or confirmed plan cannot be replaced");
-            }
+        AllocationPlan existing = plans.findActiveId(requestId, ACTIVE_STATUSES)
+                .map(planId -> workflow.lockPlan(planId, requestId)).orElse(null);
+        if (existing != null && existing.getStatus() != PlanStatus.PROPOSED) {
+            throw new InvalidBusinessOperationException("An approved or confirmed plan cannot be replaced");
         }
 
         List<PlanningStock> stock = inventory.findPlanningStock();
@@ -106,6 +100,7 @@ public class AllocationPlanService {
         plan.setBaselinePeople(result.baselinePeople());
         try {
             plans.saveAndFlush(plan);
+            WorkflowLockOrder.inserted(WorkflowLockOrder.Row.PLAN, plan.getId());
         } catch (DataIntegrityViolationException failure) {
             throw DuplicateResourceException.translate(failure, "An active plan already exists for this request",
                     "uq_allocation_plan_active_request");
@@ -113,7 +108,7 @@ public class AllocationPlanService {
 
         List<Allocation> proposedAllocations = allocations.saveAll(result.allocations().stream()
                 .map(placement -> new Allocation(null, plan, shelters.getReferenceById(placement.shelterId()),
-                        placement.people(), placement.wheelchairUsers(), placement.distanceKm(), null))
+                        placement.people(), placement.wheelchairUsers(), placement.distanceKm(), null, 0))
                 .toList());
         List<ResourceTransfer> proposedTransfers = transfers.saveAll(result.transfers().stream().map(route -> {
             ResourceTransfer transfer = new ResourceTransfer();
@@ -130,7 +125,7 @@ public class AllocationPlanService {
     private static ShelterSnapshot snapshot(PlanningStock stock) {
         // Use the existing inventory arithmetic on the detached scalar snapshot.
         ShelterInventory values = new ShelterInventory(stock.getShelterId(), null, stock.getBeds(),
-                stock.getBlankets(), stock.getReservedBeds(), stock.getOutgoingHeld(), null);
+                stock.getBlankets(), stock.getReservedBeds(), stock.getPendingBeds(), stock.getOutgoingHeld(), null);
         return new ShelterSnapshot(stock.getShelterId(), stock.getLocation(), stock.getHasWater(),
                 stock.getHasToilets(), stock.getWheelchairAccessible(), values.getAvailableBeds(),
                 values.getAvailableBlankets(), values.getUsableCapacity(), values.getTransferableBlankets());

@@ -55,6 +55,13 @@ public class ResourceTransfer {
     @Column(nullable = false, length = 20)
     private TransferStatus status = TransferStatus.PROPOSED;
 
+    // An outgoing acceptance also certifies that the donor has transport available.
+    @Column(name = "donor_accepted_at")
+    private Instant donorAcceptedAt;
+
+    @Column(name = "recipient_accepted_at")
+    private Instant recipientAcceptedAt;
+
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 

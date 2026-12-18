@@ -46,6 +46,11 @@ public class ShelterInventory {
 
     @NotNull
     @PositiveOrZero
+    @Column(name = "pending_beds", nullable = false)
+    private Integer pendingBeds = 0;
+
+    @NotNull
+    @PositiveOrZero
     @Column(name = "outgoing_held", nullable = false)
     private Integer outgoingHeld = 0;
 
@@ -54,7 +59,7 @@ public class ShelterInventory {
 
     @Transient
     public int getAvailableBeds() {
-        return beds - reservedBeds;
+        return beds - reservedBeds - pendingBeds;
     }
 
     @Transient
@@ -77,10 +82,10 @@ public class ShelterInventory {
         );
     }
 
-    @AssertTrue(message = "Reserved beds cannot exceed bed count")
+    @AssertTrue(message = "Reserved and pending beds cannot exceed bed count")
     public boolean isBedReservationValid() {
-        return beds == null || reservedBeds == null
-                || reservedBeds <= beds;
+        return beds == null || reservedBeds == null || pendingBeds == null
+                || (long) reservedBeds + pendingBeds <= beds;
     }
 
     @AssertTrue(message = "Reserved and held blankets exceed available stock")

@@ -52,7 +52,9 @@ public class AssistanceRequestService {
         assistance.setWheelchairUsers(request.wheelchairUsers());
         assistance.setAvailableVehicles(request.availableVehicles());
         assistance.setAdditionalNotes(request.additionalNotes());
-        return AssistanceRequestResponse.from(requests.save(assistance));
+        AssistanceRequest saved = requests.save(assistance);
+        WorkflowLockOrder.inserted(WorkflowLockOrder.Row.REQUEST, saved.getId());
+        return AssistanceRequestResponse.from(saved);
     }
 
     public @Valid AssistanceRequestResponse getRequestById(@NotNull UUID requestId) {

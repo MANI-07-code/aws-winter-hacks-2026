@@ -14,7 +14,12 @@ import java.util.UUID;
 
 public interface AllocationPlanRepository extends JpaRepository<AllocationPlan, UUID> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("select plan from AllocationPlan plan where plan.request.id = :requestId and plan.status in :statuses")
-    Optional<AllocationPlan> findActiveForUpdate(@Param("requestId") UUID requestId,
-                                                @Param("statuses") Collection<PlanStatus> statuses);
+    @Query("select plan from AllocationPlan plan where plan.id = :planId")
+    Optional<AllocationPlan> findByIdForUpdate(@Param("planId") UUID planId);
+
+    @Query("select plan.request.id from AllocationPlan plan where plan.id = :planId")
+    Optional<UUID> findRequestId(@Param("planId") UUID planId);
+
+    @Query("select plan.id from AllocationPlan plan where plan.request.id = :requestId and plan.status in :statuses")
+    Optional<UUID> findActiveId(@Param("requestId") UUID requestId, @Param("statuses") Collection<PlanStatus> statuses);
 }
