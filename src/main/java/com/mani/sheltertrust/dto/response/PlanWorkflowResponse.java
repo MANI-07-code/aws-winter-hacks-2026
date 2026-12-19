@@ -11,18 +11,21 @@ public record PlanWorkflowResponse(
         UUID planId,
         PlanStatus status,
         Instant confirmedAt,
+        Instant createdAt,
+        Instant approvedAt,
         boolean capacityProtected,
         List<AllocationCommitment> allocations,
         List<TransferProgress> transfers,
         List<PendingApproval> pendingApprovals
 ) {
     public record AllocationCommitment(UUID allocationId, UUID shelterId, int people, int wheelchairUsers,
-                                       Instant acceptedAt, int pendingBeds, int reservedBeds) {
+                                       Instant acceptedAt, int pendingBeds, int reservedBeds, boolean committed) {
     }
 
     public record TransferProgress(UUID transferId, UUID donorId, UUID recipientId, int blankets,
                                    TransferStatus status, Instant donorAcceptedAt, Instant recipientAcceptedAt,
-                                   boolean transportationConfirmed) {
+                                   boolean transportationConfirmed, String donorName, String recipientName,
+                                   Instant dispatchedAt, Instant deliveredAt) {
     }
 
     public record PendingApproval(ApprovalKind kind, UUID itemId, UUID shelterId) {

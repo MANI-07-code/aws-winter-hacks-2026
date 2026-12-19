@@ -10,7 +10,8 @@ import { AuthProvider } from '../context/Auth'
 import { api, http, problem } from '../api/client'
 import { emptyLocation, LocationPicker } from '../components/LocationPicker'
 import { checkCounts, draftCounts, NewRequest } from '../pages/outreach/NewRequest'
-import { PlanContent } from '../pages/outreach/Plan'
+import { LocationLink } from '../components/LocationLink'
+import { PlanContent, RoadDistance } from '../pages/outreach/Plan'
 import { coverage, distanceLabel, transferAction } from '../utils/domain'
 import type { Extraction, PlanDetails, Profile, Projection, Transfer } from '../types/api'
 
@@ -51,6 +52,29 @@ async function authenticate(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe('Authentication and authorization', () => {
+  it.each(['ADMIN', 'OUTREACH_WORKER', 'COORDINATOR'] as const)('shows the %s profile and opens password change', async role => {
+    const user = userEvent.setup()
+    http.defaults.adapter = async config => {
+      if (config.url === '/auth/login') return response(config, {
+        accessToken: 'fixture-token', expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      })
+      if (config.url === '/auth/me') return response(config, { ...worker, role })
+      if (config.url === '/shelters/me') return response(config, null)
+      if (config.url === '/admin/dashboard') return response(config, {
+        registeredShelters: 0, outreachWorkers: 0, coordinators: 0, assistanceRequests: 0, occupiedBeds: null,
+        reservedBeds: 0, pendingBeds: 0, totalTransfers: 0, completedTransfers: 0, activeTransfers: 0,
+      })
+      return response(config, [])
+    }
+    render(<MemoryRouter initialEntries={['/login']}><AuthProvider><App /></AuthProvider></MemoryRouter>)
+    await authenticate(user)
+    await user.click(await screen.findByText('Account profile'))
+    expect(screen.getByText(worker.email)).toBeVisible()
+    await user.click(screen.getByRole('link', { name: 'Change password' }))
+    expect(screen.getByRole('heading', { name: 'Change password' })).toBeVisible()
+    expect(screen.getByLabelText('Current password')).toBeVisible()
+  })
+
   it('requires explicit coordinate confirmation after selecting an Admin address candidate', async () => {
     vi.spyOn(api, 'geocode').mockResolvedValue({
       candidates: [{ formattedAddress: 'Verified Winter Hall', latitude: -33.8, longitude: 151.2, placeId: 'fixture' }],
@@ -87,6 +111,7 @@ describe('Authentication and authorization', () => {
     expect(await screen.findByText('No assistance requests yet')).toBeVisible()
     expect(screen.queryByRole('link', { name: 'Inventory' })).not.toBeInTheDocument()
     expect(observed).toEqual(['Bearer demo-token', 'Bearer demo-token'])
+    await user.click(screen.getByText('Account profile'))
     await user.click(screen.getByRole('button', { name: 'Sign out' }))
     expect(await screen.findByRole('heading', { name: 'Sign in to ShelterTrust' })).toBeVisible()
     expect(sessionStorage.length + localStorage.length).toBe(0)
@@ -208,6 +233,41 @@ describe('Worker request', () => {
 })
 
 describe('Plan and coordinator workflow', () => {
+  it.each([
+    [5, 'All 5 people are included in the accommodation plan.'],
+    [3, 'Accommodation can be provided for 3 out of 5 people.'],
+    [0, 'No suitable accommodation currently available.'],
+  ])('describes %s projected places and conditionally shows wheelchair data', (count, message) => {
+    const current = { ...projection, totalPeople: 5, projectedAccommodatedPeople: count,
+      unmetDemand: 5 - count, unmetWheelchairRequirements: count === 3 ? 1 : 0 }
+    render(<PlanContent detail={{ ...plan, projection: current }} />)
+    expect(screen.getByRole('heading', { name: message })).toBeVisible()
+    expect(!!screen.queryByRole('columnheader', { name: 'Wheelchair users' })).toBe(count === 3)
+    expect(screen.getByText('Awaiting coordinator approval')).toBeVisible()
+  })
+
+  it('calculates only on demand and retries a failed route lookup', async () => {
+    let reject!: (reason: Error) => void
+    const call = vi.spyOn(api, 'roadDistance').mockImplementationOnce(() =>
+      new Promise((_, fail) => { reject = fail })).mockResolvedValueOnce({ distanceKm: 12.3 })
+    const user = userEvent.setup()
+    render(<RoadDistance planId="plan" shelterId="a" initial={null} />)
+    expect(call).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Calculate road distance' }))
+    expect(screen.getByText('Calculating distance...')).toBeVisible()
+    reject(new Error('Provider unavailable'))
+    await user.click(await screen.findByRole('button', { name: 'Retry distance' }))
+    expect(await screen.findByText('12.3 km')).toBeVisible()
+    expect(call).toHaveBeenCalledTimes(2)
+  })
+
+  it('links saved coordinate pairs and leaves address-only records as text', () => {
+    render(<><LocationLink label="Verified site" latitude={12} longitude={34} /><LocationLink label="Address only" /></>)
+    expect(screen.getByRole('link', { name: /Verified site/ })).toHaveAttribute('href',
+      'https://www.google.com/maps/search/?api=1&query=12%2C34')
+    expect(screen.queryByRole('link', { name: 'Address only' })).not.toBeInTheDocument()
+  })
+
   it('shows proposal-time coverage and distinguishes approved commitments from confirmed accommodation', () => {
     const { rerender } = render(<PlanContent detail={plan} />)
     expect(screen.getByText('60%')).toBeVisible()
@@ -215,14 +275,14 @@ describe('Plan and coordinator workflow', () => {
     expect(screen.getByText('40 percentage points')).toBeVisible()
     expect(screen.getByText(/66.7% relative improvement/)).toBeVisible()
     expect(screen.getByText(/Current request demand is 24/)).toBeVisible()
-    expect(screen.getByText('Distance unavailable')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Calculate road distance' })).toBeVisible()
     const commitments = screen.getByRole('heading', { name: 'Accommodation commitments' }).closest('section')!
     expect(within(commitments).getByText('15')).toBeVisible()
     expect(within(commitments).getByText('10')).toBeVisible()
     rerender(<PlanContent detail={{ ...plan, physicallyBackedAccommodation: 25, pendingAccommodation: 0,
       workflow: { ...plan.workflow, status: 'CONFIRMED' } }} />)
     expect(within(commitments).getByText('25')).toBeVisible()
-    expect(within(commitments).getByText('0')).toBeVisible()
+    expect(within(commitments).queryByText('Pending accommodation')).not.toBeInTheDocument()
     expect(within(commitments).getByText(/All commitments in this plan are resource-backed/)).toBeVisible()
   })
 

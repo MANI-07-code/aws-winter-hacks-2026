@@ -120,13 +120,14 @@ class PlanWorkflow {
                 || (row.getPlan().isCapacityProtected() && row.getApprovedAt() != null);
         return new AllocationCommitment(row.getId(), row.getShelter().getId(), row.getPeople(),
                 row.getWheelchairUsers(), row.getApprovedAt(), committed ? row.getPendingBeds() : 0,
-                committed ? row.getPeople() - row.getPendingBeds() : 0);
+                committed ? row.getPeople() - row.getPendingBeds() : 0, committed);
     }
 
     static TransferProgress transferProgress(ResourceTransfer row) {
         return new TransferProgress(row.getId(), row.getDonor().getId(), row.getRecipient().getId(),
                 row.getBlankets(), row.getStatus(), row.getDonorAcceptedAt(), row.getRecipientAcceptedAt(),
-                row.getDonorAcceptedAt() != null);
+                row.getDonorAcceptedAt() != null, row.getDonor().getName(), row.getRecipient().getName(),
+                row.getDispatchedAt(), row.getDeliveredAt());
     }
 
     // After request and plan locks, take shelter locks and then inventory locks in UUID order.
@@ -229,11 +230,24 @@ class PlanWorkflow {
             plan.setConfirmedAt(Instant.now().truncatedTo(ChronoUnit.MICROS));
         }
 
+        private Instant approvalTime() {
+            if (plan.getStatus() != PlanStatus.APPROVED && plan.getStatus() != PlanStatus.CONFIRMED) {
+                return null;
+            }
+            var times = new ArrayList<Instant>();
+            allocations.forEach(row -> times.add(row.getApprovedAt()));
+            transfers.forEach(row -> {
+                times.add(row.getDonorAcceptedAt());
+                times.add(row.getRecipientAcceptedAt());
+            });
+            return times.contains(null) ? null : times.stream().max(Instant::compareTo).orElse(null);
+        }
+
         PlanWorkflowResponse response() {
             List<AllocationCommitment> commitments = allocations.stream()
                     .map(allocation -> allocationCommitment(allocation, plan.getStatus())).toList();
             List<TransferProgress> progress = transfers.stream().map(PlanWorkflow::transferProgress).toList();
-            return new PlanWorkflowResponse(plan.getId(), plan.getStatus(), plan.getConfirmedAt(), plan.isCapacityProtected(), commitments,
+            return new PlanWorkflowResponse(plan.getId(), plan.getStatus(), plan.getConfirmedAt(), plan.getCreatedAt(), approvalTime(), plan.isCapacityProtected(), commitments,
                     progress, pendingApprovals());
         }
     }

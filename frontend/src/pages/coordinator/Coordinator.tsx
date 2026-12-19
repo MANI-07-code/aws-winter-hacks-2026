@@ -2,12 +2,14 @@ import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { BedDouble, CheckCircle2, Home, PackageOpen, RefreshCw, Truck } from 'lucide-react'
 import { Link } from 'react-router-dom'
+import { useAuth } from '../../context/Auth'
 import { api } from '../../api/client'
 import { fromLocation, locationInput, LocationPicker } from '../../components/LocationPicker'
 import { Approvals, Lifecycle, TransferRoute } from '../../components/TransferView'
 import { Button, Card, ConfirmDialog, Empty, Field, Heading, Loading, Notice, Problem, Status } from '../../components/ui'
 import { useAction, useLoad } from '../../hooks/requests'
 import type { AllocationItem, Inventory, Shelter, TransferAction, TransferItem } from '../../types/api'
+import { LocationLink } from '../../components/LocationLink'
 import { dateLabel, shortId, transferAction, wholeNumber } from '../../utils/domain'
 import { Stat } from '../outreach/Overview'
 
@@ -18,15 +20,16 @@ async function coordinatorData(signal: AbortSignal) {
 }
 
 export function CoordinatorDashboard() {
+  const { profile } = useAuth()
   const query = useLoad(coordinatorData)
   const data = query.data
   return <>
-    <Heading title="Coordinator dashboard" subtitle="Manage your shelter’s resources and review commitments that need your attention."
+    <Heading title="Coordinator dashboard" subtitle={profile ? 'Welcome, ' + profile.displayName + '.' : undefined}
       action={<Button variant="secondary" onClick={query.reload} disabled={query.loading}><RefreshCw size={16} aria-hidden />Refresh</Button>} />
     <div className="flow"><Problem error={query.error} retry={query.reload} />{query.loading && <Loading />}
       {data && !data.shelter && <NoShelter />}
       {data?.shelter && <>
-        <section className="hero"><div><h2>{data.shelter.name}</h2><p>{data.shelter.location}</p></div>
+        <section className="hero"><div><h2>{data.shelter.name}</h2><p><LocationLink {...data.shelter} label={data.shelter.location} /></p></div>
           <Link className="button secondary" to="/coordinator/shelter"><Home size={16} aria-hidden />My shelter</Link></section>
         {data.inventory ? <InventorySummary inventory={data.inventory} /> : <Card><Empty title="Inventory not entered" detail="Add physical bed and blanket totals to make capacity visible."
           action={<Link to="/coordinator/inventory" className="button primary">Set up inventory</Link>} /></Card>}
@@ -55,7 +58,9 @@ export function ShelterPage() {
     <div className="flow max-w-4xl"><Problem error={query.error} retry={query.reload} />
       {query.loading && <Loading />}{saved && <Notice tone="success">Shelter information saved.</Notice>}
       {query.data === null && <NoShelter />}
-      {query.data && <ShelterForm shelter={query.data} key={query.data.id} onSaved={() => { setSaved(true); query.reload() }} />}
+      {query.data && <><p><LocationLink {...query.data} label={query.data.location} />
+        {query.data.updatedAt && <span className="hint"> · Updated {dateLabel(query.data.updatedAt)}</span>}</p>
+        <ShelterForm shelter={query.data} key={query.data.id} onSaved={() => { setSaved(true); query.reload() }} /></>}
     </div>
   </>
 }
@@ -165,11 +170,14 @@ export function AllocationsPage() {
       {query.data?.shelter && !query.data.allocations.length && <Card><Empty title="No allocations assigned" detail="New recommendations involving your shelter will appear here." /></Card>}
       {query.data?.shelter && query.data.allocations.map(item => <Card key={item.allocation.allocationId}>
         <div className="section-heading"><h2>{item.allocation.people} people projected</h2><Status status={item.planStatus} /></div>
-        <p className="hint">Plan {shortId(item.planId)} · {item.allocation.wheelchairUsers} wheelchair users</p>
-        <p className="hint my-2">{item.allocation.reservedBeds} resource-backed · {item.allocation.pendingBeds} pending</p>
+        <p className="hint">Plan {shortId(item.planId)}{item.allocation.wheelchairUsers > 0 && <> · {item.allocation.wheelchairUsers} wheelchair users</>}</p>
+        <p className="hint my-2">{item.allocation.committed
+          ? <>{item.allocation.reservedBeds} resource-backed{item.allocation.pendingBeds > 0 && <> · {item.allocation.pendingBeds} pending</>}
+              {item.allocation.acceptedAt && <><br />Approved {dateLabel(item.allocation.acceptedAt)}</>}</>
+          : item.allocation.acceptedAt ? 'Conditional approval recorded' : 'Awaiting coordinator approval'}</p>
         {canAccept(item) && item.allocation.shelterId === query.data?.shelter?.id
           ? <Button onClick={() => { setSaved(false); action.clear(); setSelected(item) }}>Accept allocation</Button>
-          : item.allocation.acceptedAt && <span className="badge success"><CheckCircle2 size={14} aria-hidden />Accepted</span>}
+          : null}
       </Card>)}
     </div>
     {selected && <ConfirmDialog title="Accept this allocation?" detail={'Reserve beds and protect available blankets for ' + selected.allocation.people + ' people.'}
@@ -203,7 +211,7 @@ export function TransfersPage() {
       {shelter && query.data?.transfers.map(item => {
         const transfer = item.transfer
         const incoming = transfer.recipientId === shelter.id
-        const other = 'Shelter ' + shortId(incoming ? transfer.donorId : transfer.recipientId)
+        const other = incoming ? transfer.donorName ?? 'Donor shelter' : transfer.recipientName ?? 'Recipient shelter'
         const step = transferAction(transfer, item.planStatus, shelter.id)
         return <Card key={transfer.transferId}>
           <div className="section-heading"><div><h2>{incoming ? 'Incoming blankets' : 'Outgoing blankets'}</h2>

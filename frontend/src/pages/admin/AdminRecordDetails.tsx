@@ -1,3 +1,4 @@
+import { LocationLink } from '../../components/LocationLink'
 import { useCallback } from 'react'
 import type { ReactNode } from 'react'
 import { Link, Navigate, useLocation, useParams } from 'react-router-dom'
@@ -11,7 +12,7 @@ type DetailKind = Exclude<RecordKind, 'plans'>
 const yesNo = (value: boolean) => value ? 'Yes' : 'No'
 const coordinates = (lat: number | null, lng: number | null) => lat === null || lng === null ? 'Unavailable' : lat + ', ' + lng
 const facilityRows = (row: ShelterRecord): [string, ReactNode][] => [
-  ['Location', row.location], ['Coordinates', coordinates(row.latitude, row.longitude)],
+  ['Location', <LocationLink {...row} label={row.location} />], ['Coordinates', coordinates(row.latitude, row.longitude)],
   ['Drinking water', yesNo(row.hasWater)], ['Functional toilets', yesNo(row.hasToilets)],
   ['Wheelchair accessible', yesNo(row.wheelchairAccessible)],
 ]
@@ -87,8 +88,9 @@ export function AdminRecordDetailPage() {
       return <Detail kind="requests" id={id} heading={row => row.location}>{row => <>
         <Facts title="Assistance request" entries={[
           ['Requester', <RecordLink kind="users" id={row.workerId}>{row.requesterName}</RecordLink>],
-          ['Location', row.location], ['Coordinates', coordinates(row.latitude, row.longitude)],
-          ['Total people', row.totalPeople], ['Elderly people', row.elderlyCount], ['Wheelchair users', row.wheelchairUsers],
+          ['Location', <LocationLink {...row} label={row.location} />], ['Coordinates', coordinates(row.latitude, row.longitude)],
+          ['Total people', row.totalPeople], ['Elderly people', row.elderlyCount],
+          ...(row.wheelchairUsers > 0 ? [['Wheelchair users', row.wheelchairUsers] as [string, ReactNode]] : []),
           ['Available vehicles', row.availableVehicles ?? 'Not provided'], ['Status', label(row.status)],
           ['Requested', timestamp(row.createdAt)],
         ]} />
@@ -113,6 +115,7 @@ export function AdminRecordDetailPage() {
           ['Donor approval', row.donorAcceptedAt ? timestamp(row.donorAcceptedAt) : 'No approval recorded'],
           ['Recipient approval', row.recipientAcceptedAt ? timestamp(row.recipientAcceptedAt) : 'No approval recorded'],
           ['Transport confirmed', yesNo(row.transportationConfirmed)],
+          ['Dispatched', timestamp(row.dispatchedAt)], ['Delivered', timestamp(row.deliveredAt)],
           ['Last updated', timestamp(row.updatedAt)],
           ['Assistance request', <RecordLink kind="requests" id={row.requestId}>View assistance request</RecordLink>],
         ]} />}</Detail>

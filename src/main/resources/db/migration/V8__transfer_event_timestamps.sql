@@ -1,0 +1,3 @@
+ALTER TABLE resource_transfer
+    ADD COLUMN dispatched_at TIMESTAMP WITH TIME ZONE,
+    ADD COLUMN delivered_at TIMESTAMP WITH TIME ZONE;

@@ -35,7 +35,7 @@ export interface AccommodationRecord {
 export interface TransferRecord {
   id: string; planId: string; requestId: string; donorId: string; donorName: string; recipientId: string; recipientName: string
   blankets: number; status: string; planStatus: string; transportationConfirmed: boolean
-  donorAcceptedAt: string | null; recipientAcceptedAt: string | null; updatedAt: string
+  donorAcceptedAt: string | null; recipientAcceptedAt: string | null; dispatchedAt: string | null; deliveredAt: string | null; updatedAt: string
 }
 export interface AdminRecords {
   users: UserRecord; shelters: ShelterRecord; requests: RequestRecord; plans: PlanRecord

@@ -1,6 +1,6 @@
 import { ArrowRight } from 'lucide-react'
 import type { Transfer, TransferStatus } from '../types/api'
-import { labels } from '../utils/domain'
+import { dateLabel, labels } from '../utils/domain'
 
 const stages: TransferStatus[] = ['PROPOSED', 'INITIATED', 'IN_TRANSIT', 'DELIVERED']
 export function TransferRoute({ donor, recipient, blankets }: { donor: string; recipient: string; blankets: number }) {
@@ -22,6 +22,10 @@ export function Approvals({ transfer }: { transfer: Transfer }) {
   return <ul className="hint grid grid-cols-1 min-[540px]:grid-cols-3 gap-2">
     <li>Donor: {transfer.donorAcceptedAt ? 'Accepted' : 'Awaiting acceptance'}</li>
     <li>Recipient: {transfer.recipientAcceptedAt ? 'Accepted' : 'Awaiting acceptance'}</li>
+    {(transfer.status === 'IN_TRANSIT' || transfer.status === 'DELIVERED') &&
+      <li>Dispatched {transfer.dispatchedAt ? dateLabel(transfer.dispatchedAt) : 'time unavailable'}</li>}
+    {transfer.status === 'DELIVERED' &&
+      <li>Delivered {transfer.deliveredAt ? dateLabel(transfer.deliveredAt) : 'time unavailable'}</li>}
     <li>Transport: {transfer.transportationConfirmed ? 'Confirmed' : 'Awaiting confirmation'}</li>
   </ul>
 }

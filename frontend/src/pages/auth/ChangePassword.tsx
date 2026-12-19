@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
-import { Navigate } from 'react-router-dom'
+import { Link, Navigate } from 'react-router-dom'
 import { api } from '../../api/client'
 import { Button, Field, Notice, Problem } from '../../components/ui'
 import { sessionPath, useAuth } from '../../context/Auth'
@@ -14,8 +14,8 @@ export function ChangePasswordPage() {
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
   const [validation, setValidation] = useState('')
-  if (!profile || !profile.passwordChangeRequired) {
-    return <Navigate to={profile ? sessionPath(profile) : '/login'} replace />
+  if (!profile) {
+    return <Navigate to="/login" replace />
   }
 
   function submit(event: FormEvent) {
@@ -35,7 +35,8 @@ export function ChangePasswordPage() {
   return <main className="sign-in-form">
     <div className="login-inner">
       <Brand />
-      <h1>Change your initial password</h1>
+      <h1>{profile.passwordChangeRequired ? 'Change your initial password' : 'Change password'}</h1>
+      {!profile.passwordChangeRequired && <Link className="text-link" to={sessionPath(profile)}>Back to workspace</Link>}
       <p>Choose a new password and then sign in again to open your workspace.</p>
       <form className="form-stack" onSubmit={submit}>
         {validation && <Notice tone="error">{validation}</Notice>}

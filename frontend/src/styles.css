@@ -215,3 +215,13 @@ td:last-child, th:last-child { padding-right: .2rem; }
   .transfer-route { gap: .35rem; }
   .route-site { padding: .55rem .45rem; }
 }
+
+.profile-dropdown { position: relative; }
+.profile-dropdown summary { cursor: pointer; list-style: none; }
+.profile-dropdown summary::-webkit-details-marker { display: none; }
+.profile-panel {
+  position: absolute; right: 0; top: calc(100% + .6rem); z-index: 20;
+  width: min(17rem, 82vw); padding: .85rem; background: white; border: 1px solid var(--color-line);
+  border-radius: .75rem; box-shadow: 0 6px 24px #0f172a20;
+  display: grid; gap: .45rem; overflow-wrap: anywhere;
+}

@@ -4,7 +4,16 @@ export const labels: Record<string, string> = {
   PROPOSED: 'Proposed', APPROVED: 'Approved', CONFIRMED: 'Confirmed', SUPERSEDED: 'Superseded',
   INITIATED: 'Ready to dispatch', IN_TRANSIT: 'In transit', DELIVERED: 'Delivered', REJECTED: 'Rejected',
 }
-export const dateLabel = (value: string) => new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date(value))
+const utc = new Intl.DateTimeFormat(undefined, {
+  dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC',
+})
+export const dateLabel = (value: string) => utc.format(new Date(value)) + ' UTC'
+export function accommodationResult(projected: number, demand: number) {
+  if (projected === 0) return 'No suitable accommodation currently available.'
+  if (projected === demand) return demand === 1 ? 'The person is included in the accommodation plan.'
+    : 'All ' + demand + ' people are included in the accommodation plan.'
+  return 'Accommodation can be provided for ' + projected + ' out of ' + demand + ' people.'
+}
 export const numberLabel = (value: number) => new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(value)
 export const shortId = (value: string) => value.slice(0, 8)
 export const distanceLabel = (km: number | null) => km === null ? 'Distance unavailable' : numberLabel(km) + ' km'

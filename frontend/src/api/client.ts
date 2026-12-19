@@ -97,6 +97,8 @@ export const api = {
   requests: (signal?: AbortSignal) => get<AssistanceRequest[]>('/assistance-requests', signal),
   request: (id: string, signal?: AbortSignal) => get<AssistanceRequest>('/assistance-requests/' + id, signal),
   history: (id: string, signal?: AbortSignal) => get<PlanDetails[]>('/assistance-requests/' + id + '/plans', signal),
+  roadDistance: (planId: string, shelterId: string) =>
+    get<{ distanceKm: number }>('/allocation-plans/' + planId + '/shelters/' + shelterId + '/road-distance'),
   plan: (id: string, signal?: AbortSignal) => get<PlanDetails>('/allocation-plans/' + id, signal),
   generate: (id: string) => send<Projection>('post', '/assistance-requests/' + id + '/plans', undefined, 45_000),
   extract: (description: string) => send<Extraction>('post', '/assistance-requests/extract', { description }, 130_000),

@@ -47,6 +47,7 @@ class AwsLocationPlanningTests {
     @Autowired private PlanQueryService history;
     @Autowired private AllocationApprovalService approvals;
     @Autowired private AllocationEngine engine;
+    @Autowired private com.mani.sheltertrust.web.AllocationPlanController planController;
     @Autowired private Region region;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private PlatformTransactionManager transactions;
@@ -123,6 +124,27 @@ class AwsLocationPlanningTests {
         var current = history.getOwn(proposal.allocationPlanId(), worker);
         assertThat(current.routingInputsCurrent()).isTrue();
         assertThat(current.projection().allocations()).allSatisfy(row -> assertThat(row.distanceKm()).isNull());
+        var principal = org.springframework.security.oauth2.jwt.Jwt.withTokenValue("fixture")
+                .header("alg", "none").subject(worker.toString()).build();
+        String noRoute = LocationFailure.Kind.ROUTE_UNREACHABLE.name();
+        when(routes.calculateRoutes(any(CalculateRoutesRequest.class)))
+                .thenReturn(software.amazon.awssdk.services.georoutes.model.CalculateRoutesResponse.builder().build())
+                .thenAnswer(call -> {
+                    assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+                    CalculateRoutesRequest input = call.getArgument(0);
+                    assertThat(input.destination()).containsExactly(31.0, 11.0);
+                    return software.amazon.awssdk.services.georoutes.model.CalculateRoutesResponse.builder()
+                            .routes(software.amazon.awssdk.services.georoutes.model.Route.builder()
+                                    .summary(software.amazon.awssdk.services.georoutes.model.RouteSummary.builder()
+                                            .distance(12345L).build()).build()).build();
+                });
+        assertThatThrownBy(() -> planController.roadDistance(principal, proposal.allocationPlanId(), recipient.id()))
+                .isInstanceOfSatisfying(LocationFailure.class, issue -> assertThat(issue.kind().name()).isEqualTo(noRoute));
+        var road = planController.roadDistance(principal, proposal.allocationPlanId(), recipient.id());
+        assertThat(road.getHeaders().getCacheControl()).isEqualTo("no-store");
+        assertThat(road.getBody().distanceKm()).isEqualByComparingTo("12.345");
+        assertThat(history.getOwn(proposal.allocationPlanId(), worker).projection().allocations())
+                .allSatisfy(row -> assertThat(row.distanceKm()).isNull());
         var allocation = current.workflow().allocations().stream().filter(row -> row.shelterId().equals(recipient.id()))
                 .findFirst().orElseThrow();
         shelters.updateShelter(recipient.id(), recipient.owner(),

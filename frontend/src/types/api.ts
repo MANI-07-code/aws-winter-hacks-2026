@@ -52,6 +52,7 @@ export interface ShelterInput {
   latitude?: number; longitude?: number
 }
 export interface Shelter extends Located {
+  updatedAt?: string
   id: string; name: string; hasWater: boolean; hasToilets: boolean; wheelchairAccessible: boolean
 }
 export interface InventoryInput { beds: number; blankets: number }
@@ -75,16 +76,18 @@ export interface Projection {
 }
 export interface Commitment {
   allocationId: string; shelterId: string; people: number; wheelchairUsers: number; acceptedAt: string | null
-  pendingBeds: number; reservedBeds: number
+  pendingBeds: number; reservedBeds: number; committed?: boolean
 }
 export interface Transfer {
   transferId: string; donorId: string; recipientId: string; blankets: number; status: TransferStatus
+  donorName?: string; recipientName?: string; dispatchedAt?: string | null; deliveredAt?: string | null
   donorAcceptedAt: string | null; recipientAcceptedAt: string | null; transportationConfirmed: boolean
 }
 export type TransferAction = 'accept-incoming' | 'accept-outgoing' | 'dispatch' | 'deliver'
 export interface PlanDetails {
   projection: Projection
-  workflow: { capacityProtected: boolean; planId: string; status: PlanStatus; confirmedAt: string | null; allocations: Commitment[]
+  shelterCoordinates?: Record<string, { latitude: number | null; longitude: number | null }>
+  workflow: { createdAt?: string; approvedAt?: string | null; capacityProtected: boolean; planId: string; status: PlanStatus; confirmedAt: string | null; allocations: Commitment[]
     transfers: Transfer[]; pendingApprovals: { kind: 'ALLOCATION' | 'INCOMING_TRANSFER' | 'OUTGOING_TRANSFER'; itemId: string; shelterId: string }[] }
   physicallyBackedAccommodation: number; pendingAccommodation: number
   currentTotalPeople: number; currentWheelchairUsers: number; proposalDemandEstimated: boolean; routingInputsCurrent: boolean

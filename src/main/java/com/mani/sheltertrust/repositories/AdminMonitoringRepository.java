@@ -60,7 +60,7 @@ public class AdminMonitoringRepository {
             select t.id, t.plan_id, p.request_id, t.donor_id, donor.name as donor_name,
                 t.recipient_id, recipient.name as recipient_name, t.blankets, t.status, p.status as plan_status,
                 t.donor_accepted_at is not null as transportation_confirmed,
-                t.donor_accepted_at, t.recipient_accepted_at, t.updated_at
+                t.donor_accepted_at, t.recipient_accepted_at, t.dispatched_at, t.delivered_at, t.updated_at
             from resource_transfer t join allocation_plan p on p.id = t.plan_id
             join shelter donor on donor.id = t.donor_id
             join shelter recipient on recipient.id = t.recipient_id

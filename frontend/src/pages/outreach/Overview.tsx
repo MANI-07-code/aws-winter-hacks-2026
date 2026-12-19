@@ -5,6 +5,7 @@ import { Card, Empty, Heading, Loading, Notice, Problem, Status } from '../../co
 import { useAuth } from '../../context/Auth'
 import { useLoad } from '../../hooks/requests'
 import type { AssistanceRequest, PlanDetails } from '../../types/api'
+import { LocationLink } from '../../components/LocationLink'
 import { dateLabel, numberLabel } from '../../utils/domain'
 
 export const requestPath = (id: string) => '/outreach/requests/' + id
@@ -89,7 +90,7 @@ export function ShelterOptions() {
           <div className="section-heading"><span className="tile-icon"><BedDouble size={20} aria-hidden /></span>
             <span className={'badge ' + (shelter.wheelchairAccessible ? 'success' : 'neutral')}>
               {shelter.wheelchairAccessible ? 'Wheelchair accessible' : 'Wheelchair access unavailable'}</span></div>
-          <h2>{shelter.name}</h2><p className="hint flex gap-1 items-start my-2"><MapPin size={15} aria-hidden className="shrink-0" />{shelter.location}</p>
+          <h2>{shelter.name}</h2><p className="hint flex gap-1 items-start my-2"><MapPin size={15} aria-hidden className="shrink-0" /><LocationLink {...shelter} label={shelter.location} /></p>
           <dl className="form-columns mt-4"><div><dt className="hint">Available beds</dt><dd className="text-xl font-bold">{shelter.availableBeds}</dd></div>
             <div><dt className="hint">Available blankets</dt><dd className="text-xl font-bold">{shelter.availableBlankets}</dd></div>
             <div><dt className="hint">Usable capacity</dt><dd className="text-xl font-bold">{shelter.usableCapacity}</dd></div></dl>

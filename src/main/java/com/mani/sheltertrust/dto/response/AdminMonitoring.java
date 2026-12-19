@@ -48,5 +48,6 @@ public final class AdminMonitoring {
     public record TransferRow(UUID id, UUID planId, UUID requestId, UUID donorId, String donorName, UUID recipientId,
                               String recipientName, int blankets, TransferStatus status, PlanStatus planStatus,
                               boolean transportationConfirmed, OffsetDateTime donorAcceptedAt,
-                              OffsetDateTime recipientAcceptedAt, OffsetDateTime updatedAt) { }
+                              OffsetDateTime recipientAcceptedAt, OffsetDateTime dispatchedAt,
+                              OffsetDateTime deliveredAt, OffsetDateTime updatedAt) { }
 }

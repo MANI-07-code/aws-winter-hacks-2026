@@ -4,17 +4,14 @@ import { Link, Navigate, useLocation, useParams, useSearchParams } from 'react-r
 import { adminRecords, adminSummary } from '../../api/adminMonitoring'
 import type { AdminRecords, RecordKind, TransferRecord } from '../../api/adminMonitoring'
 import { Button, Card, Empty, Field, Heading, Loading, Notice, Problem } from '../../components/ui'
+import { dateLabel } from '../../utils/domain'
 import { useLoad } from '../../hooks/requests'
 
 const base = '/admin/records/'
 export const recordsPath = (kind: RecordKind | 'occupancy', query?: Record<string, string>) =>
   base + kind + (query ? '?' + new URLSearchParams(query) : '')
 
-const utc = new Intl.DateTimeFormat(undefined, {
-  year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit',
-  timeZone: 'UTC', timeZoneName: 'short', hourCycle: 'h23',
-})
-export const timestamp = (value: string | null) => value ? <time dateTime={value}>{utc.format(new Date(value))}</time> : 'Unavailable'
+export const timestamp = (value: string | null) => value ? <time dateTime={value}>{dateLabel(value)}</time> : 'Unavailable'
 export const label = (value: string) => value.toLowerCase().split('_').map((word, index) =>
   index === 0 ? word.charAt(0).toUpperCase() + word.slice(1) : word).join(' ')
 export const transferLabel = (row: TransferRecord) => label(

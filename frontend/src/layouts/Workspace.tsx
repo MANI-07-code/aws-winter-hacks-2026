@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { Dispatch, SetStateAction } from 'react'
-import { NavLink, Outlet, useLocation, useOutletContext } from 'react-router-dom'
+import { Link, NavLink, Outlet, useLocation, useOutletContext } from 'react-router-dom'
 import { BedDouble, ClipboardList, HeartHandshake, LayoutDashboard, LogOut, MapPin, Menu, PackageOpen, Plus, ShieldCheck, Truck, X } from 'lucide-react'
 import { useAuth } from '../context/Auth'
 import type { Projection } from '../types/api'
@@ -59,8 +59,7 @@ export function Workspace() {
           onClick={() => setMobileOpen(false)} className={({ isActive }) => 'nav-link' + (isActive ? ' active' : '')}>
           <Icon aria-hidden size={19} /><span>{title}</span></NavLink>)}
       </nav>
-      <div className="sidebar-bottom"><span className="role-line"><ShieldCheck size={17} aria-hidden />{role}</span>
-        <Button variant="quiet" onClick={signOut}><LogOut size={18} aria-hidden />Sign out</Button></div>
+      <div className="sidebar-bottom"><span className="role-line"><ShieldCheck size={17} aria-hidden />{role}</span></div>
     </aside>
     <div className="workspace-body">
       <header className="topbar">
@@ -69,8 +68,21 @@ export function Workspace() {
             aria-label={mobileOpen ? 'Close menu' : 'Open menu'} onClick={() => setMobileOpen(open => !open)}>
             {mobileOpen ? <X size={22} aria-hidden /> : <Menu size={22} aria-hidden />}</Button>
           <span className="desktop-section">{section}</span></div>
-        <div className="topbar-profile"><span className="avatar" aria-hidden>{initials}</span>
-          <span className="profile-name">{profile.displayName}<small>{role}</small></span></div>
+        <details className="profile-dropdown" key={pathname} onKeyDown={event => {
+          if (event.key === 'Escape') {
+            event.currentTarget.open = false
+            event.currentTarget.querySelector('summary')?.focus()
+          }
+        }}>
+          <summary className="topbar-profile"><span className="avatar" aria-hidden>{initials}</span>
+            <span className="profile-name">{profile.displayName}<small>{role}</small></span>
+            <span className="sr-only">Account profile</span></summary>
+          <div className="profile-panel">
+            <strong>{profile.displayName}</strong><span>{profile.email}</span><small>{role}</small>
+            <Link className="button quiet" to="/change-password">Change password</Link>
+            <Button variant="quiet" onClick={signOut}><LogOut size={18} aria-hidden />Sign out</Button>
+          </div>
+        </details>
       </header>
       <main id="main-content" className="content"><Outlet context={{ freshProjection, setFreshProjection }} /></main>
     </div>

@@ -1,6 +1,7 @@
 import { BedDouble, ClipboardList, Home, Truck, UserRound, UsersRound } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { adminSummary } from '../../api/adminMonitoring'
+import { useAuth } from '../../context/Auth'
 import { Heading, Loading, Problem } from '../../components/ui'
 import { useLoad } from '../../hooks/requests'
 
@@ -16,10 +17,11 @@ const cards = [
 ] as const
 
 export function AdminDashboard() {
+  const { profile } = useAuth()
   const summary = useLoad(adminSummary)
   const data = summary.data
   return <>
-    <Heading title="Admin dashboard" />
+    <Heading title="Admin dashboard" subtitle={profile ? 'Welcome, ' + profile.displayName + '.' : undefined} />
     {summary.loading && <Loading />}
     <Problem error={summary.error} retry={summary.reload} />
     {data && <section className="stats" aria-label="Dashboard statistics">

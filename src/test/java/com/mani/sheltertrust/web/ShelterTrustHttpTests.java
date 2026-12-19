@@ -843,6 +843,16 @@ class ShelterTrustHttpTests {
         assertStock(c, 12, 0, 0, 0);
 
         Response details = expect(get("/api/allocation-plans/" + plan, token), 200);
+        var completed = details.body.path("workflow");
+        assertThat(java.time.Instant.parse(completed.path("createdAt").asText()))
+                .isBeforeOrEqualTo(java.time.Instant.parse(completed.path("approvedAt").asText()));
+        var deliveredRoute = completed.path("transfers").get(0);
+        assertThat(java.time.Instant.parse(deliveredRoute.path("dispatchedAt").asText()))
+                .isBeforeOrEqualTo(java.time.Instant.parse(deliveredRoute.path("deliveredAt").asText()));
+        String roadPath = "/api/allocation-plans/" + plan + "/shelters/" + a.id + "/road-distance";
+        expect(get(roadPath, null), 401);
+        expect(get(roadPath, a.token), 403);
+        expect(get(roadPath, login(createUser(Role.OUTREACH_WORKER, true))), 404);
         assertThat(details.body.path("workflow").path("status").asText()).isEqualTo("CONFIRMED");
         assertThat(details.body.path("workflow").path("transfers").get(0).path("status").asText()).isEqualTo("DELIVERED");
         assertThat(details.body.path("physicallyBackedAccommodation").asInt()).isEqualTo(25);

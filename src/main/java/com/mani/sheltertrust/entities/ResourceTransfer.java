@@ -62,6 +62,12 @@ public class ResourceTransfer {
     @Column(name = "recipient_accepted_at")
     private Instant recipientAcceptedAt;
 
+    @Column(name = "dispatched_at")
+    private Instant dispatchedAt;
+
+    @Column(name = "delivered_at")
+    private Instant deliveredAt;
+
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 

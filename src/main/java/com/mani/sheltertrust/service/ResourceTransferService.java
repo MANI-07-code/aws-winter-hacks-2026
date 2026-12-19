@@ -14,6 +14,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.validation.annotation.Validated;
 
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Map;
 import java.util.UUID;
 
@@ -52,6 +54,7 @@ public class ResourceTransferService {
         source.setBlankets(source.getBlankets() - blankets);
         source.setOutgoingHeld(source.getOutgoingHeld() - blankets);
         transfer.setStatus(TransferStatus.IN_TRANSIT);
+        transfer.setDispatchedAt(Instant.now().truncatedTo(ChronoUnit.MICROS));
         notifications.transferDispatched(transfer);
         return work.response();
     }
@@ -90,6 +93,7 @@ public class ResourceTransferService {
         }
         allocation.setPendingBeds(allocation.getPendingBeds() - convert);
         transfer.setStatus(TransferStatus.DELIVERED);
+        transfer.setDeliveredAt(Instant.now().truncatedTo(ChronoUnit.MICROS));
         work.confirmWhenReady(stock);
         notifications.transferDelivered(transfer, work.plan().getStatus() == PlanStatus.CONFIRMED
                 ? work.allocations().stream().mapToLong(Allocation::getPeople).sum() : 0);
