@@ -1,0 +1,23 @@
+# Temporary private EC2 deployment with RDS. Load explicitly after compose.yaml.
+services:
+  backend:
+    image: sheltertrust/backend:phase9b
+    mem_limit: 640m
+    memswap_limit: 1024m
+    environment:
+      DB_URL: "${DB_URL:?Set the verified RDS JDBC URL}"
+      SPRING_PROFILES_ACTIVE: private-demo
+      AI_PROVIDER: mock
+      LOCATION_PROVIDER: aws
+      NOTIFICATION_PROVIDER: sns
+      SWAGGER_ENABLED: "false"
+      JAVA_TOOL_OPTIONS: "-Xms64m -Xmx256m -XX:ActiveProcessorCount=2"
+    volumes:
+      - "${RDS_CA_BUNDLE:?Set the absolute host path of the RDS CA bundle}:/run/rds/ca.pem:ro"
+    healthcheck:
+      start_period: 90s
+  frontend:
+    image: sheltertrust/frontend:phase9b
+    mem_limit: 64m
+    ports: !override
+      - "127.0.0.1:${FRONTEND_PORT:-8081}:8080"
