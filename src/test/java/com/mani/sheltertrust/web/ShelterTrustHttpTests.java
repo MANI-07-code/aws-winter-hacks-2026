@@ -1,6 +1,8 @@
 package com.mani.sheltertrust.web;
 
 import com.mani.sheltertrust.dto.request.CreateAppUserRequest;
+import com.mani.sheltertrust.dto.request.ShelterRequest;
+import com.mani.sheltertrust.service.ShelterService;
 import com.mani.sheltertrust.allocation.DistanceProvider;
 import com.mani.sheltertrust.location.DistanceSource;
 import com.mani.sheltertrust.enums.Role;
@@ -74,9 +76,11 @@ class ShelterTrustHttpTests {
     private static final String AUTH = "/api/auth";
     private static final String REQUESTS = "/api/assistance-requests";
     private static final String SHELTERS = "/api/shelters";
+    private static final String ADMIN_SHELTERS = "/api/admin/shelters";
 
     @LocalServerPort private int port;
     @Autowired private AppUsersService accounts;
+    @Autowired private ShelterService shelterService;
     @Autowired private DistanceProvider distanceProvider;
     @MockitoSpyBean private AppUsersRepository appUsers;
     @MockitoSpyBean private NotificationProvider notifications;
@@ -324,7 +328,234 @@ class ShelterTrustHttpTests {
     }
 
     @Test
-    void locationEndpointsRequireBearerAndValidateBothRolesInSimulatedMode() throws Exception {
+    void adminMonitoringCountsAndFiltersRecordsWithoutInferringPhysicalOccupancy() throws Exception {
+        User adminUser = createUser(Role.ADMIN, true);
+        String admin = login(adminUser);
+        User worker = createUser(Role.OUTREACH_WORKER, true);
+        String workerToken = login(worker);
+        Site source = register("Monitoring donor", 10, 20, true, true);
+        Site destination = register("Monitoring recipient", 10, 15, true, true);
+        UUID donorId = UUID.fromString(source.id);
+        UUID recipientId = UUID.fromString(destination.id);
+        jdbc.update("update shelter_inventory set reserved_beds = 4, pending_beds = 2 where shelter_id = ?", recipientId);
+
+        String path = "/api/admin/records";
+        expect(get("/api/admin/dashboard", null), 401);
+        expect(get("/api/admin/dashboard", workerToken), 403);
+        expect(get(path + "/shelters/" + source.id, source.token), 403);
+        expect(get(path + "/transfers", workerToken), 403);
+        expect(get(path + "/users/" + worker.id, null), 401);
+        expect(post(path + "/transfers", admin, Map.of()), 405);
+        expect(get(path + "/transfers/" + UUID.randomUUID(), admin), 404);
+        expect(get(path + "/users?page=1001", admin), 400);
+
+        List<String> transferStatuses = List.of("PROPOSED", "INITIATED", "IN_TRANSIT", "DELIVERED", "REJECTED", "PROPOSED");
+        List<String> planStatuses = List.of("PROPOSED", "APPROVED", "APPROVED", "CONFIRMED", "SUPERSEDED", "SUPERSEDED");
+        List<UUID> transferIds = new ArrayList<>();
+        UUID approvedRequest = null;
+        UUID approvedPlan = null;
+        for (int index = 0; index < transferStatuses.size(); index++) {
+            UUID demand = UUID.fromString(createRequest(workerToken, 6, 0, 1));
+            UUID plan = UUID.randomUUID();
+            UUID transfer = UUID.randomUUID();
+            jdbc.update("""
+                    insert into allocation_plan
+                    (id, request_id, baseline_people, status, created_at, confirmed_at, proposal_total_people, proposal_wheelchair_users)
+                    values (?, ?, 4, ?, now(), case when ? = 'CONFIRMED' then now() end, 6, 1)
+                    """, plan, demand, planStatuses.get(index), planStatuses.get(index));
+            jdbc.update("""
+                    insert into resource_transfer (id, plan_id, donor_id, recipient_id, blankets, status, updated_at,
+                        donor_accepted_at, recipient_accepted_at)
+                    values (?, ?, ?, ?, 2, ?, now(), case when ? then now() end, case when ? then now() end)
+                    """, transfer, plan, donorId, recipientId, transferStatuses.get(index), index > 0 && index < 4, index > 0 && index < 4);
+            transferIds.add(transfer);
+            if (index == 1) {
+                approvedRequest = demand;
+                approvedPlan = plan;
+            }
+        }
+        UUID allocation = UUID.randomUUID();
+        jdbc.update("""
+                insert into allocation (id, plan_id, shelter_id, people, wheelchair_users, distance_km, approved_at, pending_beds)
+                values (?, ?, ?, 6, 1, 3, now(), 2)
+                """, allocation, approvedPlan, recipientId);
+
+        var summary = expect(get("/api/admin/dashboard", admin), 200).body;
+        assertThat(summary.path("registeredShelters").asLong()).isEqualTo(2);
+        assertThat(summary.path("outreachWorkers").asLong()).isEqualTo(1);
+        assertThat(summary.path("coordinators").asLong()).isEqualTo(2);
+        assertThat(summary.path("assistanceRequests").asLong()).isEqualTo(6);
+        assertThat(summary.path("occupiedBeds").isNull()).isTrue();
+        assertThat(summary.path("reservedBeds").asLong()).isEqualTo(4);
+        assertThat(summary.path("pendingBeds").asLong()).isEqualTo(2);
+        assertThat(summary.path("totalTransfers").asLong()).isEqualTo(6);
+        assertThat(summary.path("completedTransfers").asLong()).isEqualTo(1);
+        assertThat(summary.path("activeTransfers").asLong()).isEqualTo(3);
+
+        var delivered = expect(get(path + "/transfers?status=DELIVERED", admin), 200).body.path("records");
+        assertThat(delivered.size()).isEqualTo(1);
+        assertThat(delivered.get(0).path("id").asText()).isEqualTo(transferIds.get(3).toString());
+        var active = expect(get(path + "/transfers?status=ACTIVE", admin), 200).body.path("records");
+        assertThat(active.size()).isEqualTo(3);
+        assertThat(active.toString()).doesNotContain(transferIds.get(3).toString(), transferIds.get(4).toString(), transferIds.get(5).toString());
+        assertThat(expect(get(path + "/transfers?shelterId=" + destination.id + "&direction=OUTGOING", admin), 200)
+                .body.path("records").isEmpty()).isTrue();
+        var delivery = expect(get(path + "/transfers/" + transferIds.get(3), admin), 200).body;
+        assertThat(delivery.path("donorName").asText()).isEqualTo("Monitoring donor");
+        assertThat(delivery.path("recipientName").asText()).isEqualTo("Monitoring recipient");
+        assertThat(delivery.path("transportationConfirmed").asBoolean()).isTrue();
+        assertThat(delivery.path("donorAcceptedAt").asText()).isNotBlank();
+
+        var account = expect(get(path + "/users/" + worker.id, admin), 200);
+        assertThat(account.body.path("email").asText()).isEqualTo(worker.email);
+        assertNoCredentials(account, worker.password);
+        assertThat(account.body.toString()).doesNotContain("credentialVersion", "JWT_SIGNING_SECRET", "accessToken");
+        assertThat(expect(get(path + "/users?role=OUTREACH_WORKER&q=" + worker.email, admin), 200)
+                .body.path("records").size()).isEqualTo(1);
+        assertThat(expect(get(path + "/users?role=COORDINATOR", admin), 200).body.path("records").size()).isEqualTo(2);
+        assertThat(expect(get(path + "/shelters?q=RECIPIENT", admin), 200).body.path("records").size()).isEqualTo(1);
+        var shelter = expect(get(path + "/shelters/" + destination.id, admin), 200).body;
+        assertThat(shelter.path("coordinatorName").asText()).isEqualTo("HTTP fixture");
+        assertThat(shelter.path("reservedBeds").asInt()).isEqualTo(4);
+
+        assertThat(expect(get(path + "/requests?workerId=" + worker.id + "&status=APPROVED", admin), 200)
+                .body.path("records").size()).isEqualTo(2);
+        assertThat(expect(get(path + "/requests/" + approvedRequest, admin), 200).body.path("requesterName").asText())
+                .isEqualTo("HTTP fixture");
+        assertThat(expect(get(path + "/plans?requestId=" + approvedRequest, admin), 200)
+                .body.path("records").get(0).path("status").asText()).isEqualTo("APPROVED");
+        var accommodation = expect(get(path + "/accommodations/" + allocation, admin), 200).body;
+        assertThat(accommodation.path("backedBeds").asInt()).isEqualTo(4);
+        assertThat(accommodation.path("pendingBeds").asInt()).isEqualTo(2);
+        assertThat(accommodation.path("shelterName").asText()).isEqualTo("Monitoring recipient");
+        assertThat(expect(get(path + "/accommodations?shelterId=" + destination.id + "&status=APPROVED", admin), 200)
+                .body.path("records").size()).isEqualTo(1);
+    }
+
+    @Test
+    void adminMonitoringPaginatesAndStillRequiresAnInitialPasswordChange() throws Exception {
+        String usersPath = "/api/admin/records/users";
+        String admin = login(createUser(Role.ADMIN, true));
+        for (int i = 0; i < 27; i++) {
+            createUser(Role.OUTREACH_WORKER, false);
+        }
+        var first = expect(get(usersPath + "?role=OUTREACH_WORKER", admin), 200).body;
+        assertThat(first.path("records").size()).isEqualTo(25);
+        assertThat(first.path("hasNext").asBoolean()).isTrue();
+        var next = expect(get(usersPath + "?role=OUTREACH_WORKER&page=1", admin), 200).body;
+        assertThat(next.path("records").size()).isEqualTo(2);
+        assertThat(next.path("hasNext").asBoolean()).isFalse();
+
+        String secret = UUID.randomUUID().toString();
+        String email = UUID.randomUUID() + "@example.test";
+        var account = accounts.registerUser(new CreateAppUserRequest("Pending fixture", email, secret, null, Role.COORDINATOR));
+        fixtureUsers.add(account.id());
+        jdbc.update("update app_user set role = 'ADMIN' where id = ?", account.id());
+        String restricted = login(new User(account.id(), email, secret));
+        assertError(expect(get("/api/admin/dashboard", restricted), 403), "PASSWORD_CHANGE_REQUIRED", "/api/admin/dashboard");
+        assertError(expect(get(usersPath, restricted), 403), "PASSWORD_CHANGE_REQUIRED", usersPath);
+    }
+
+    @Test
+    void adminRegistersVerifiedShelterAndCoordinatorAloneInitializesItsInventory() throws Exception {
+        User admin = createUser(Role.ADMIN, true);
+        User coordinator = createUser(Role.COORDINATOR, true);
+        User other = createUser(Role.COORDINATOR, true);
+        User worker = createUser(Role.OUTREACH_WORKER, true);
+        String adminToken = login(admin);
+        String coordinatorToken = login(coordinator);
+        String otherToken = login(other);
+        String workerToken = login(worker);
+        String options = ADMIN_SHELTERS + "/available-coordinators";
+        var body = adminShelterBody("Admin shelter fixture", coordinator.id);
+        expect(get(options, coordinatorToken), 403);
+        expect(get(ADMIN_SHELTERS, workerToken), 403);
+        expect(post(ADMIN_SHELTERS, null, body), 401);
+        expect(post(ADMIN_SHELTERS, coordinatorToken, body), 403);
+        expect(post(ADMIN_SHELTERS, workerToken, body), 403);
+        expect(post(SHELTERS, coordinatorToken, shelterBody("Bypass", true, true)), 403);
+        expect(get(SHELTERS + "/me", coordinatorToken), 404);
+
+        var candidates = expect(get(options, adminToken), 200).body;
+        assertThat(candidates.toString()).contains(coordinator.id.toString(), other.id.toString(), "HTTP fixture")
+                .doesNotContain(admin.id.toString(), worker.id.toString(), coordinator.email, "passwordHash");
+
+        var invalid = new java.util.HashMap<>(body);
+        invalid.remove("longitude");
+        expect(post(ADMIN_SHELTERS, adminToken, invalid), 400);
+        invalid.put("longitude", 181);
+        expect(post(ADMIN_SHELTERS, adminToken, invalid), 400);
+        invalid.put("longitude", 78.75);
+        invalid.put("coordinatesVerified", false);
+        expect(post(ADMIN_SHELTERS, adminToken, invalid), 400);
+        expect(post(ADMIN_SHELTERS, adminToken, adminShelterBody("Missing", UUID.randomUUID())), 404);
+        expect(post(ADMIN_SHELTERS, adminToken, adminShelterBody("Worker", worker.id)), 403);
+        expect(post(ADMIN_SHELTERS, adminToken, adminShelterBody("Admin", admin.id)), 403);
+
+        var registered = expect(post(ADMIN_SHELTERS, adminToken, body), 201).body;
+        String id = registered.path("id").asText();
+        assertThat(registered.path("latitude").asDouble()).isEqualTo(14.25);
+        assertThat(registered.path("longitude").asDouble()).isEqualTo(78.75);
+        expect(post(ADMIN_SHELTERS, adminToken, body), 409);
+        assertThat(expect(get(options, adminToken), 200).body.toString())
+                .contains(other.id.toString()).doesNotContain(coordinator.id.toString());
+        var listed = expect(get(ADMIN_SHELTERS, adminToken), 200).body.get(0);
+        assertThat(listed.path("coordinatorName").asText()).isEqualTo("HTTP fixture");
+        assertThat(listed.path("inventoryInitialized").asBoolean()).isFalse();
+
+        assertThat(expect(get(SHELTERS, workerToken), 200).body.toString()).doesNotContain(id);
+        String requestId = createRequest(workerToken, 4, 0, 0);
+        var before = generate(requestId, workerToken);
+        assertThat(before.path("projectedAccommodatedPeople").asInt()).isZero();
+        assertThat(before.path("allocations").isEmpty()).isTrue();
+        assertThat(expect(get(SHELTERS + "/me", coordinatorToken), 200).body.path("id").asText()).isEqualTo(id);
+
+        String stock = SHELTERS + "/" + id + "/inventory";
+        var inventory = Map.of("beds", 4, "blankets", 4);
+        expect(get(stock, coordinatorToken), 404);
+        expect(post(stock, otherToken, inventory), 403);
+        expect(post(stock, adminToken, inventory), 403);
+        expect(post(stock, coordinatorToken, inventory), 201);
+        expect(put(stock, adminToken, inventory), 403);
+        expect(put(stock, otherToken, inventory), 403);
+        expect(put(stock, coordinatorToken, inventory), 200);
+        assertThat(expect(get(ADMIN_SHELTERS, adminToken), 200).body.get(0).path("inventoryInitialized").asBoolean()).isTrue();
+        assertThat(expect(get(SHELTERS, workerToken), 200).body.toString()).contains(id);
+        assertThat(generate(requestId, workerToken).path("projectedAccommodatedPeople").asInt()).isEqualTo(4);
+    }
+
+    @Test
+    void concurrentAdminAssignmentsAllowOneShelterPerCoordinator() throws Exception {
+        User coordinator = createUser(Role.COORDINATOR, true);
+        String admin = login(createUser(Role.ADMIN, true));
+        try (var threads = Executors.newFixedThreadPool(2)) {
+            var start = new CyclicBarrier(2);
+            var first = threads.submit(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                return post(ADMIN_SHELTERS, admin, adminShelterBody("First candidate", coordinator.id));
+            });
+            var second = threads.submit(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                return post(ADMIN_SHELTERS, admin, adminShelterBody("Second candidate", coordinator.id));
+            });
+            assertThat(List.of(first.get(12, TimeUnit.SECONDS).status, second.get(12, TimeUnit.SECONDS).status))
+                    .containsExactlyInAnyOrder(201, 409);
+        }
+        assertThat(jdbc.queryForObject("select count(*) from shelter where coordinator_id = ?", Integer.class,
+                coordinator.id)).isEqualTo(1);
+    }
+
+    private static Map<String, Object> adminShelterBody(String name, UUID coordinatorId) {
+        var body = new java.util.HashMap<>(shelterBody(name, true, true));
+        body.put("latitude", 14.25);
+        body.put("longitude", 78.75);
+        body.put("coordinatesVerified", true);
+        body.put("coordinatorId", coordinatorId);
+        return body;
+    }
+
+    @Test
+    void locationEndpointsRequireBearerAndValidateAllRolesInSimulatedMode() throws Exception {
         assertThat(distanceProvider.source()).isEqualTo(DistanceSource.SIMULATED);
         String geocode = "/api/locations/geocode";
         String reverse = "/api/locations/reverse-geocode";
@@ -332,7 +563,7 @@ class ShelterTrustHttpTests {
         String coordinator = login(createUser(Role.COORDINATOR, true));
         expect(post(geocode, null, Map.of("address", "Example")), 401);
         expect(post(reverse, null, Map.of("latitude", 0, "longitude", 0)), 401);
-        for (String token : List.of(worker, coordinator)) {
+        for (String token : List.of(worker, coordinator, login(createUser(Role.ADMIN, true)))) {
             assertError(expect(post(geocode, token, Map.of("address", "Example")), 503), "LOCATION_DISABLED", geocode);
             assertError(expect(post(reverse, token, Map.of("latitude", 0, "longitude", 0)), 503), "LOCATION_DISABLED", reverse);
             expect(post(geocode, token, Map.of("address", " ")), 400);
@@ -346,7 +577,8 @@ class ShelterTrustHttpTests {
     void coordinatesArePersistedAndOnlyTheWorkerCanCorrectRequestLocation() throws Exception {
         String worker = login(createUser(Role.OUTREACH_WORKER, true));
         String other = login(createUser(Role.OUTREACH_WORKER, true));
-        String coordinator = login(createUser(Role.COORDINATOR, true));
+        User owner = createUser(Role.COORDINATOR, true);
+        String coordinator = login(owner);
         var requestBody = new java.util.HashMap<String, Object>(demand(4, 0, 0));
         requestBody.put("latitude", 14.25);
         expect(post(REQUESTS, worker, requestBody), 400);
@@ -361,10 +593,8 @@ class ShelterTrustHttpTests {
         expect(put(request + "/location", worker, correction), 200);
         assertThat(expect(get(request, worker), 200).body.path("latitude").asDouble()).isZero();
 
-        var shelterBody = new java.util.HashMap<>(shelterBody("Verified shelter", true, true));
-        shelterBody.put("latitude", 14.25);
-        shelterBody.put("longitude", 78.75);
-        expect(post(SHELTERS, coordinator, shelterBody), 201);
+        expect(post(ADMIN_SHELTERS, login(createUser(Role.ADMIN, true)),
+                adminShelterBody("Verified shelter", owner.id)), 201);
         assertThat(expect(get(SHELTERS + "/me", coordinator), 200).body.path("longitude").asDouble()).isEqualTo(78.75);
     }
 
@@ -447,7 +677,7 @@ class ShelterTrustHttpTests {
 
         assertError(expect(post(stockPath(shelter), shelter.token, Map.of("beds", 4, "blankets", 4)), 409),
                 "DUPLICATE_RESOURCE", stockPath(shelter));
-        expect(post(SHELTERS, shelter.token, shelterBody("Duplicate", true, true)), 409);
+        expect(post(SHELTERS, shelter.token, shelterBody("Duplicate", true, true)), 403);
         assertThatThrownBy(() -> accounts.createUser(
                 new CreateAppUserRequest("Duplicate", worker.email, worker.password, null, Role.COORDINATOR)))
                 .isInstanceOf(DuplicateResourceException.class);
@@ -903,7 +1133,8 @@ class ShelterTrustHttpTests {
     private Site register(String name, int beds, int blankets, boolean accessible, boolean toilets) throws Exception {
         User coordinator = createUser(Role.COORDINATOR, true);
         String token = login(coordinator);
-        String id = expect(post(SHELTERS, token, shelterBody(name, accessible, toilets)), 201).body.path("id").asText();
+        String id = shelterService.registerShelter(coordinator.id,
+                new ShelterRequest(name, name, true, toilets, accessible)).id().toString();
         Site site = new Site(id, token);
         expect(post(stockPath(site), token, Map.of("beds", beds, "blankets", blankets)), 201);
         return site;

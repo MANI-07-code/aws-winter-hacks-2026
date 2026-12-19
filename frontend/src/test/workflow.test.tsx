@@ -51,6 +51,27 @@ async function authenticate(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe('Authentication and authorization', () => {
+  it('requires explicit coordinate confirmation after selecting an Admin address candidate', async () => {
+    vi.spyOn(api, 'geocode').mockResolvedValue({
+      candidates: [{ formattedAddress: 'Verified Winter Hall', latitude: -33.8, longitude: 151.2, placeId: 'fixture' }],
+      attributionUrl: null,
+    })
+    const user = userEvent.setup()
+    function LocationForm() {
+      const [location, setLocation] = useState(emptyLocation)
+      return <LocationPicker value={location} onChange={setLocation} requireConfirmation />
+    }
+    render(<LocationForm />)
+    await user.type(screen.getByLabelText('Location or address'), 'Winter Hall')
+    await user.click(screen.getByRole('button', { name: 'Search address' }))
+    await user.click(await screen.findByRole('button', { name: 'Select Verified Winter Hall' }))
+    expect(screen.getByText('Coordinates need verification')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Verify coordinates' }))
+    expect(screen.getByText(/Verified coordinates/)).toBeVisible()
+    await user.type(screen.getByLabelText('Location or address'), ' updated')
+    expect(screen.getByText('Coordinates need verification')).toBeVisible()
+  })
+
   it('uses the role from the backend and sends the bearer token on protected calls', async () => {
     const user = userEvent.setup()
     const observed: Array<unknown> = []
@@ -85,8 +106,14 @@ describe('Authentication and authorization', () => {
         pending = false
         return response(config, null, 204)
       }
-      if (config.url === '/admin/users') adminCalls.push(config.method ?? '')
-      return response(config, [admin])
+      if (config.url === '/admin/dashboard') {
+        adminCalls.push(config.method ?? '')
+        return response(config, {
+          registeredShelters: 0, outreachWorkers: 0, coordinators: 0, assistanceRequests: 0,
+          occupiedBeds: null, reservedBeds: 2, pendingBeds: 1, totalTransfers: 0, completedTransfers: 0, activeTransfers: 0,
+        })
+      }
+      return response(config, { records: [admin], page: 0, hasNext: false })
     }
     render(<MemoryRouter initialEntries={['/admin']}><AuthProvider><App /></AuthProvider></MemoryRouter>)
     await screen.findByRole('heading', { name: 'Sign in to ShelterTrust' })
@@ -100,7 +127,9 @@ describe('Authentication and authorization', () => {
     expect(await screen.findByText('Password changed. Sign in with your new password.')).toBeVisible()
     expect(adminCalls).toEqual([])
     await authenticate(user)
-    expect(await screen.findByRole('heading', { name: 'Manage users' })).toBeVisible()
+    expect(await screen.findByRole('heading', { name: 'Admin dashboard' })).toBeVisible()
+    expect(await screen.findByText('Not tracked')).toBeVisible()
+    await user.click(screen.getByRole('link', { name: 'Registered users' }))
     expect(await screen.findByRole('table', { name: 'Registered users' })).toBeVisible()
     expect(adminCalls).toEqual(['get'])
   })

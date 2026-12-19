@@ -1,6 +1,8 @@
 package com.mani.sheltertrust.service;
 
 import com.mani.sheltertrust.dto.request.ShelterRequest;
+import com.mani.sheltertrust.dto.response.AdminShelterResponse;
+import com.mani.sheltertrust.dto.response.CoordinatorOption;
 import com.mani.sheltertrust.dto.response.ShelterResponse;
 import com.mani.sheltertrust.entities.Shelter;
 import com.mani.sheltertrust.enums.PlanStatus;
@@ -57,9 +59,9 @@ public class ShelterService {
 
     @Transactional
     public @Valid ShelterResponse registerShelter(@NotNull UUID coordinatorId, @NotNull @Valid ShelterRequest request) {
-        Role role = users.findCurrentRole(coordinatorId)
-                .orElseThrow(() -> new ResourceNotFoundException("User not found: " + coordinatorId));
-        if (role != Role.COORDINATOR) {
+        String role = users.lockRoleForShelterRegistration(coordinatorId)
+                .orElseThrow(() -> new ResourceNotFoundException("Coordinator not found"));
+        if (!Role.COORDINATOR.name().equals(role)) {
             throw new UnauthorizedOperationException("Only coordinators can manage shelters");
         }
         if (shelters.existsByCoordinatorId(coordinatorId)) {
@@ -79,6 +81,14 @@ public class ShelterService {
         } catch (DataIntegrityViolationException failure) {
             throw DuplicateResourceException.translate(failure, DUPLICATE_COORDINATOR, "uq_shelter_coordinator");
         }
+    }
+
+    public List<AdminShelterResponse> listForAdmin() {
+        return shelters.findAdminShelters();
+    }
+
+    public List<CoordinatorOption> listAvailableCoordinators() {
+        return users.findUnassignedCoordinators(Role.COORDINATOR);
     }
 
     public @Valid ShelterResponse getShelterById(@NotNull UUID shelterId) {

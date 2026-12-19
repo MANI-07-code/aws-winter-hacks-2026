@@ -1,9 +1,9 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
-import { BedDouble, CheckCircle2, Home, PackageOpen, Plus, RefreshCw, Truck } from 'lucide-react'
+import { BedDouble, CheckCircle2, Home, PackageOpen, RefreshCw, Truck } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { api } from '../../api/client'
-import { fromLocation, emptyLocation, locationInput, LocationPicker } from '../../components/LocationPicker'
+import { fromLocation, locationInput, LocationPicker } from '../../components/LocationPicker'
 import { Approvals, Lifecycle, TransferRoute } from '../../components/TransferView'
 import { Button, Card, ConfirmDialog, Empty, Field, Heading, Loading, Notice, Problem, Status } from '../../components/ui'
 import { useAction, useLoad } from '../../hooks/requests'
@@ -44,8 +44,8 @@ export function CoordinatorDashboard() {
 
 const ongoing = ({ transfer }: TransferItem) => transfer.status !== 'DELIVERED' && transfer.status !== 'REJECTED'
 const canAccept = (item: AllocationItem) => item.planStatus === 'PROPOSED' && !item.allocation.acceptedAt
-const NoShelter = () => <Card><Empty title="No shelter assigned" detail="Register the shelter you coordinate to start managing inventory and commitments."
-  action={<Link className="button primary" to="/coordinator/shelter"><Plus size={17} aria-hidden />Register shelter</Link>} /></Card>
+const NoShelter = () => <Card><Empty title="No shelter assigned"
+  detail="Ask an administrator to assign you a shelter. You can set up its inventory once it is assigned." /></Card>
 
 export function ShelterPage() {
   const query = useLoad(api.myShelter)
@@ -54,17 +54,18 @@ export function ShelterPage() {
     <Heading title="My shelter" subtitle="Manage the assigned shelter’s address, facilities, and wheelchair accessibility." />
     <div className="flow max-w-4xl"><Problem error={query.error} retry={query.reload} />
       {query.loading && <Loading />}{saved && <Notice tone="success">Shelter information saved.</Notice>}
-      {query.data !== undefined && <ShelterForm shelter={query.data} key={query.data?.id ?? 'new'} onSaved={() => { setSaved(true); query.reload() }} />}
+      {query.data === null && <NoShelter />}
+      {query.data && <ShelterForm shelter={query.data} key={query.data.id} onSaved={() => { setSaved(true); query.reload() }} />}
     </div>
   </>
 }
 
-function ShelterForm({ shelter, onSaved }: { shelter: Shelter | null; onSaved: () => void }) {
-  const [name, setName] = useState(shelter?.name ?? '')
-  const [location, setLocation] = useState(shelter ? fromLocation(shelter) : emptyLocation)
-  const [water, setWater] = useState(shelter?.hasWater ?? false)
-  const [toilets, setToilets] = useState(shelter?.hasToilets ?? false)
-  const [access, setAccess] = useState(shelter?.wheelchairAccessible ?? false)
+function ShelterForm({ shelter, onSaved }: { shelter: Shelter; onSaved: () => void }) {
+  const [name, setName] = useState(shelter.name)
+  const [location, setLocation] = useState(fromLocation(shelter))
+  const [water, setWater] = useState(shelter.hasWater)
+  const [toilets, setToilets] = useState(shelter.hasToilets)
+  const [access, setAccess] = useState(shelter.wheelchairAccessible)
   const [validation, setValidation] = useState('')
   const action = useAction()
   function save(event: FormEvent) {
@@ -76,12 +77,12 @@ function ShelterForm({ shelter, onSaved }: { shelter: Shelter | null; onSaved: (
     if (!name.trim() || !location.address.trim()) { setValidation('Enter the shelter name and address.'); return }
     void action.run(async () => {
       await api.saveShelter({ name: name.trim(), ...locationInput(location), hasWater: water, hasToilets: toilets,
-        wheelchairAccessible: access }, shelter?.id)
+        wheelchairAccessible: access }, shelter.id)
       onSaved()
     })
   }
   return <Card><form className="form-stack" onSubmit={save}>
-    <h2>{shelter ? 'Shelter information' : 'Register your shelter'}</h2>
+    <h2>Shelter information</h2>
     <Field label="Shelter name">{id => <input id={id} required maxLength={255} value={name} onChange={e => setName(e.target.value)} />}</Field>
     <LocationPicker value={location} onChange={setLocation} maxLength={255} />
     <fieldset><legend className="field-legend mb-1">Facilities</legend>
@@ -90,7 +91,7 @@ function ShelterForm({ shelter, onSaved }: { shelter: Shelter | null; onSaved: (
       <label className="checkbox"><input type="checkbox" checked={access} onChange={e => setAccess(e.target.checked)} />Wheelchair accessible</label>
     </fieldset>
     {validation && <Notice tone="error">{validation}</Notice>}<Problem error={action.error} />
-    <div><Button type="submit" busy={action.busy}>{shelter ? 'Save shelter information' : 'Register shelter'}</Button></div>
+    <div><Button type="submit" busy={action.busy}>Save shelter information</Button></div>
   </form></Card>
 }
 

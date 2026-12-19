@@ -37,6 +37,12 @@ export interface Extraction {
 export interface LocationCandidate extends Coordinates { formattedAddress: string | null; placeId: string | null }
 export interface Geocode { candidates: LocationCandidate[]; attributionUrl: string | null }
 export type ReverseGeocode = Geocode & Coordinates
+export type AdminShelterInput = ShelterInput & Coordinates & { coordinatorId: string; coordinatesVerified: boolean }
+export interface CoordinatorOption { id: string; displayName: string }
+export interface AdminShelter {
+  id: string; name: string; location: string; coordinatorName: string; inventoryInitialized: boolean
+  hasWater: boolean; hasToilets: boolean; wheelchairAccessible: boolean
+}
 export interface ShelterAvailability extends Located {
   shelterId: string; name: string; wheelchairAccessible: boolean; availableBeds: number
   availableBlankets: number; usableCapacity: number

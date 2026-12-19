@@ -1,6 +1,6 @@
 import axios from 'axios'
 import type {
-  AllocationItem, AssistanceRequest, ChangePassword, Coordinates, Extraction, Geocode, Inventory, InventoryInput,
+  AdminShelter, AdminShelterInput, AllocationItem, AssistanceRequest, ChangePassword, Coordinates, CoordinatorOption, Extraction, Geocode, Inventory, InventoryInput,
   Login, Profile, PlanDetails, Projection, RegisterUser, RequestInput, ReverseGeocode, Shelter, ShelterAvailability,
   ShelterInput, TransferAction, TransferItem,
 } from '../types/api'
@@ -87,7 +87,10 @@ export const api = {
   registerUser: (data: RegisterUser) => send<Profile>('post', '/admin/users', data),
   shelters: (signal?: AbortSignal) => get<ShelterAvailability[]>('/shelters', signal),
   myShelter: (signal?: AbortSignal) => missing(get<Shelter>('/shelters/me', signal)),
-  saveShelter: (data: ShelterInput, id?: string) => send<Shelter>(id ? 'put' : 'post', id ? '/shelters/' + id : '/shelters', data),
+  adminShelters: (signal?: AbortSignal) => get<AdminShelter[]>('/admin/shelters', signal),
+  availableCoordinators: (signal?: AbortSignal) => get<CoordinatorOption[]>('/admin/shelters/available-coordinators', signal),
+  registerShelter: (data: AdminShelterInput) => send<Shelter>('post', '/admin/shelters', data),
+  saveShelter: (data: ShelterInput, id: string) => send<Shelter>('put', '/shelters/' + id, data),
   inventory: (id: string, signal?: AbortSignal) => missing(get<Inventory>('/shelters/' + id + '/inventory', signal)),
   saveInventory: (id: string, data: InventoryInput, exists: boolean) =>
     send<Inventory>(exists ? 'put' : 'post', '/shelters/' + id + '/inventory', data),

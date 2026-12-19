@@ -19,7 +19,16 @@ const coordinatorNav = [
   { to: '/coordinator/allocations', title: 'Allocation requests', icon: ClipboardList },
   { to: '/coordinator/transfers', title: 'Resource transfers', icon: Truck },
 ]
-const adminNav = [{ to: '/admin', title: 'Manage users', icon: ShieldCheck }]
+const adminNav = [
+  { to: '/admin', title: 'Dashboard', icon: LayoutDashboard },
+  { to: '/admin/register-user', title: 'Register user', icon: Plus },
+  { to: '/admin/register-shelter', title: 'Register shelter', icon: BedDouble },
+  { to: '/admin/records/users', title: 'Registered users', icon: ShieldCheck },
+  { to: '/admin/records/shelters', title: 'Registered shelters', icon: MapPin },
+  { to: '/admin/records/requests', title: 'Assistance request history', icon: ClipboardList },
+  { to: '/admin/records/accommodations', title: 'Accommodation history', icon: PackageOpen },
+  { to: '/admin/records/transfers', title: 'Resource transfer history', icon: Truck },
+]
 type WorkspaceState = { freshProjection: Projection | null; setFreshProjection: Dispatch<SetStateAction<Projection | null>> }
 export const useWorkspace = () => useOutletContext<WorkspaceState>()
 

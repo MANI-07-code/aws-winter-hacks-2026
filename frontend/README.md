@@ -7,7 +7,7 @@ ShelterTrust helps outreach workers request winter shelter and lets shelter coor
 - React, TypeScript, Vite, Tailwind CSS, Axios, React Router, Recharts and Lucide.
 - `src/api/` contains the typed transport and shared error handling.
 - `src/context/` holds authentication. `src/layouts/` and `src/App.tsx` provide role-based navigation and routes.
-- `src/pages/` contains the two workspaces. `src/components/` contains shared fields, location verification, transfer tracking, and confirmation dialogs.
+- `src/pages/` contains the Admin, outreach and coordinator workspaces. `src/components/` contains shared fields, location verification, transfer tracking, and confirmation dialogs.
 - `src/test/` contains Vitest and Testing Library regressions. Mock network responses are limited to tests.
 
 ## Start the backend
@@ -37,6 +37,10 @@ npm.cmd run dev
 Open [http://localhost:5173](http://localhost:5173). `VITE_API_BASE_URL` defaults to the relative `/api`. Vite proxies development requests to `DEV_BACKEND_URL`, which defaults to `http://127.0.0.1:8080`. Use a separate API origin only if the backend explicitly allows the frontend origin. Vite client variables are public configuration.
 
 The project provides no account signup. Sign in with a provisioned account. The frontend reads the role from `GET /api/auth/me` and stores the access token in memory only. A reload signs the browser out. Expiration and an authenticated 401 clear the session. Opening another browser profile or separate private window lets you keep each demo role signed in independently.
+
+## Register a shelter
+
+As Admin, open **Register shelter**. Search the address, review the candidates, and select the matching result. Confirm both coordinates with **Verify coordinates**, record the facilities, and choose an unassigned coordinator. When lookup is unavailable, enter coordinates you have independently verified before confirming. The registered shelters list shows the assigned coordinator and whether inventory is initialized. The assigned coordinator sets up inventory from their own workspace.
 
 ## Run the demo
 

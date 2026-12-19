@@ -142,6 +142,9 @@ hr { height: 1px; border: 0; background: #E2E8F0; }
 .hero .button { white-space: nowrap; }
 .icon-muted { color: #0F766E; }
 .stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .85rem; }
+.admin-stat { display: block; text-decoration: none; color: inherit; }
+.admin-stat:hover, .admin-stat:focus-visible { border-color: var(--color-teal); }
+.admin-facts dd { margin-top: .25rem; overflow-wrap: anywhere; }
 .stat strong { font-size: clamp(1.45rem, 2.7vw, 2.2rem); line-height: 1; letter-spacing: -.045em; font-variant-numeric: tabular-nums; }
 .stat > div { display: flex; align-items: center; gap: .72rem; }
 .stat p { color: var(--muted); margin-top: .65rem; font-weight: 620; font-size: .86rem; }

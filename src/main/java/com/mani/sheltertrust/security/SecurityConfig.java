@@ -65,7 +65,8 @@ public class SecurityConfig {
                     }
                     auth.requestMatchers("/api/admin", "/api/admin/**").hasRole(ADMIN)
                             .requestMatchers(HttpMethod.POST, "/api/locations/geocode", "/api/locations/reverse-geocode")
-                            .hasAnyRole(WORKER, COORDINATOR)
+                            .hasAnyRole(WORKER, COORDINATOR, ADMIN)
+                            .requestMatchers(HttpMethod.POST, "/api/shelters").denyAll()
                             .requestMatchers(HttpMethod.GET, "/api/shelters").hasRole(WORKER)
                             .requestMatchers(HttpMethod.HEAD, "/api/shelters").hasRole(WORKER)
                             .requestMatchers("/api/assistance-requests", "/api/assistance-requests/**",

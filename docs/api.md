@@ -43,9 +43,11 @@ All routes use JSON. Actor IDs come from the authenticated principal. Administra
 | Method and path | Caller | Success and response |
 | --- | --- | --- |
 | POST `/api/auth/login` | Public | 200 access token, token type, expiration, user ID, display name, role |
-| GET `/api/auth/me` | Either role | 200 caller’s safe profile |
+| GET `/api/auth/me` | Any authenticated role | 200 caller’s safe profile |
 | GET `/api/shelters` | Outreach worker | 200 eligible shelter availability summaries |
-| POST `/api/shelters` | Coordinator | 201 registered shelter for the caller |
+| GET `/api/admin/shelters` | Admin | 200 shelter details, coordinator name and inventory status |
+| GET `/api/admin/shelters/available-coordinators` | Admin | 200 IDs and names of unassigned coordinators |
+| POST `/api/admin/shelters` | Admin | 201 registered shelter assigned to the selected coordinator |
 | GET `/api/shelters/me` | Coordinator | 200 caller’s assigned shelter |
 | GET `/api/shelters/{id}` | Assigned coordinator | 200 shelter details |
 | PUT `/api/shelters/{id}` | Assigned coordinator | 200 updated shelter details |
@@ -67,14 +69,32 @@ All routes use JSON. Actor IDs come from the authenticated principal. Administra
 | POST `/api/resource-transfers/{transferId}/dispatch` | Donor coordinator | 200 scoped transfer and plan status |
 | POST `/api/resource-transfers/{transferId}/deliver` | Recipient coordinator | 200 scoped transfer and plan status |
 
+## Admin monitoring
+
+The Admin dashboard uses the same record definitions as its filtered lists. The monitoring endpoints are read-only and require an Admin account that has completed its initial password change.
+
+| GET path | Result |
+| --- | --- |
+| `/api/admin/dashboard` | Counts for users by role, shelters, requests and transfers, plus tracked bed commitments |
+| `/api/admin/records/users` and `/users/{id}` under the same prefix | Search by name or email with optional `role`, and account details |
+| `/api/admin/records/shelters` and `/shelters/{id}` | Search by shelter name or location, and facility, assignment and inventory details |
+| `/api/admin/records/requests` and `/requests/{id}` | Assistance history, filterable by `workerId` and current plan `status` |
+| `/api/admin/records/plans?requestId=...` | Proposal and confirmation history for the request |
+| `/api/admin/records/accommodations` and `/accommodations/{id}` | Allocation history, filterable by `shelterId`, `planId` and plan `status` |
+| `/api/admin/records/transfers` and `/transfers/{id}` | Transfer history, filterable by `shelterId`, `planId`, `direction` and `status` |
+
+Record lists take a zero-based `page` from 0 through 1000 and return at most 25 items in `records`, with `page` and `hasNext`. Search uses `q` for a case-insensitive substring. Transfer directions are `INCOMING` and `OUTGOING` for the selected shelter.
+
+Completed transfers are `DELIVERED`. Active transfers have a nonterminal transfer status and belong to a proposed or approved plan. Superseded proposals remain in total history. Requests with no current plan appear as awaiting a plan. Resource-backed and pending figures describe committed accommodation. The application does not record arrivals, so actual occupied beds are returned as `null`. The dashboard displays dates in UTC and identifies unavailable timestamps. Transfers expose their approval times and recorded last update.
+
 ### Example request bodies
 
 ```text
 POST /api/auth/login
 {"email":"outreach@demo.example.test","password":"<provisioned password>"}
 
-POST /api/shelters
-{"name":"Shelter A","location":"Shelter A","hasWater":true,"hasToilets":true,"wheelchairAccessible":false}
+POST /api/admin/shelters
+{"name":"Shelter A","location":"Verified site address","latitude":-33.8,"longitude":151.2,"coordinatesVerified":true,"hasWater":true,"hasToilets":true,"wheelchairAccessible":false,"coordinatorId":"<registered-coordinator-uuid>"}
 
 POST /api/shelters/{shelterId}/inventory
 {"beds":15,"blankets":5}
@@ -86,7 +106,9 @@ POST /api/resource-transfers/{transferId}/accept-outgoing
 {"transportationAvailable":true}
 ```
 
-The shelter and inventory update routes use the same bodies as their creation routes. Plan generation and the remaining workflow actions require no body. The optional assistance fields are `availableVehicles` and `additionalNotes`. Strict request decoding rejects unknown JSON fields, including client-supplied IDs and system-managed inventory/status fields.
+Admin shelter registration requires a finite coordinate pair and explicit confirmation. The existing geocoding and reverse-geocoding endpoints are available to Admin, outreach worker and coordinator roles. In simulated mode or when lookup fails, supply coordinates verified independently. Registration does not initialize inventory. Only the assigned coordinator can initialize it, and allocation considers only shelters with inventory that meet the applicable facility and accessibility rules. A nonexistent coordinator returns 404, a non-coordinator returns 403, and a duplicate assignment returns 409.
+
+The coordinator shelter update accepts the shelter details and coordinates, with assignment left to the registration operation. Inventory creation and update accept the same stock fields. Plan generation and the remaining workflow actions require no body. The optional assistance fields are `availableVehicles` and `additionalNotes`. Strict request decoding rejects unknown JSON fields, including client-supplied IDs and system-managed inventory/status fields.
 
 ### Error contract
 

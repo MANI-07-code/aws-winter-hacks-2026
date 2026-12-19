@@ -33,8 +33,8 @@ function currentPosition(): Promise<Coordinates> {
   })
 }
 
-export function LocationPicker({ value, onChange, maxLength = 500 }: {
-  value: LocationValue; onChange: (value: LocationValue) => void; maxLength?: number
+export function LocationPicker({ value, onChange, maxLength = 500, requireConfirmation = false }: {
+  value: LocationValue; onChange: (value: LocationValue) => void; maxLength?: number; requireConfirmation?: boolean
 }) {
   const [result, setResult] = useState<Geocode | null>(null)
   const [usingGps, setUsingGps] = useState(false)
@@ -68,9 +68,10 @@ export function LocationPicker({ value, onChange, maxLength = 500 }: {
 
   function choose(candidate: LocationCandidate) {
     if (!candidate.formattedAddress || candidate.formattedAddress.length > maxLength) return
+    const selection = selectedLocation(candidate)
     onChange(usingGps
       ? { ...value, address: candidate.formattedAddress, verified: false }
-      : selectedLocation(candidate))
+      : { ...selection, verified: selection.verified && !requireConfirmation })
     setShowCoordinates(true)
   }
 
@@ -89,7 +90,7 @@ export function LocationPicker({ value, onChange, maxLength = 500 }: {
     </div>
     <Problem error={error} />
     {result && result.candidates.length > 0 && <div className="location-candidates">
-      <p className="hint">{usingGps ? 'Select an address for your GPS point, then verify the coordinates.' : 'Choose the location that matches the intended site.'}</p>
+      <p className="hint">{usingGps ? 'Select an address for your GPS point, then verify the coordinates.' : requireConfirmation ? 'Select the matching address, then verify the coordinates.' : 'Choose the location that matches the intended site.'}</p>
       {result.candidates.map((candidate, index) => <div className="location-candidate" key={index}>
         <div><strong>{candidate.formattedAddress || 'Address unavailable'}</strong>
           <div className="hint">{candidate.latitude.toFixed(5)}, {candidate.longitude.toFixed(5)}</div></div>

@@ -7,6 +7,10 @@ import { Empty, Loading } from './components/ui'
 import { LoginPage } from './pages/auth/Login'
 import { ChangePasswordPage } from './pages/auth/ChangePassword'
 import { AdminUsersPage } from './pages/admin/AdminUsers'
+import { AdminSheltersPage } from './pages/admin/AdminShelters'
+import { AdminDashboard } from './pages/admin/AdminDashboard'
+import { AdminRecordListPage } from './pages/admin/AdminRecordTables'
+import { AdminRecordDetailPage } from './pages/admin/AdminRecordDetails'
 import { OutreachDashboard, RequestsPage, ShelterOptions } from './pages/outreach/Overview'
 import { NewRequest } from './pages/outreach/NewRequest'
 import { RequestDetail } from './pages/outreach/RequestDetail'
@@ -38,7 +42,12 @@ export function App() {
     <Route path="/change-password" element={<ChangePasswordPage />} />
     <Route element={<RequireRole role="ADMIN" />}>
       <Route path="/admin" element={<Workspace />}>
-        <Route index element={<AdminUsersPage />} />
+        <Route index element={<AdminDashboard />} />
+        <Route path="register-user" element={<AdminUsersPage />} />
+        <Route path="register-shelter" element={<AdminSheltersPage />} />
+        <Route path="shelters" element={<Navigate to="/admin/register-shelter" replace />} />
+        <Route path="records/:kind" element={<AdminRecordListPage />} />
+        <Route path="records/:kind/:id" element={<AdminRecordDetailPage />} />
         <Route path="*" element={<NotFound />} />
       </Route>
     </Route>

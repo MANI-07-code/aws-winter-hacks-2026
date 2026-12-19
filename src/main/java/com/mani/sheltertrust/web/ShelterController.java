@@ -9,7 +9,6 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
-import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
@@ -34,13 +33,6 @@ public class ShelterController {
     @Operation(summary = "List eligible shelter availability", description = "Requires OUTREACH_WORKER.")
     public List<ShelterAvailabilityResponse> availability() {
         return inventory.listEligibleAvailability();
-    }
-
-    @PostMapping
-    @ResponseStatus(HttpStatus.CREATED)
-    @Operation(summary = "Register your shelter", description = "Requires COORDINATOR. One shelter per coordinator.")
-    public ShelterResponse register(@AuthenticationPrincipal Jwt principal, @Valid @RequestBody ShelterRequest request) {
-        return shelters.registerShelter(Actor.id(principal), request);
     }
 
     @GetMapping("/me")
