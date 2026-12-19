@@ -15,7 +15,7 @@ import { coverage, distanceLabel, transferAction } from '../utils/domain'
 import type { Extraction, PlanDetails, Profile, Projection, Transfer } from '../types/api'
 
 const originalAdapter = http.defaults.adapter
-const worker: Profile = { id: 'worker', email: 'worker@example.test', displayName: 'Outreach team', role: 'OUTREACH_WORKER' }
+const worker: Profile = { id: 'worker', email: 'worker@example.test', displayName: 'Outreach team', role: 'OUTREACH_WORKER', passwordChangeRequired: false }
 const extraction: Extraction = {
   totalPeople: 13, elderlyCount: 0, wheelchairUsers: null, location: 'Community hall',
   missingFields: ['wheelchairUsers'], clarifications: [{ field: 'wheelchairUsers', code: 'MISSING' }],
@@ -69,6 +69,40 @@ describe('Authentication and authorization', () => {
     await user.click(screen.getByRole('button', { name: 'Sign out' }))
     expect(await screen.findByRole('heading', { name: 'Sign in to ShelterTrust' })).toBeVisible()
     expect(sessionStorage.length + localStorage.length).toBe(0)
+  })
+
+  it('requires the initial password change before loading the Admin workspace and signs out after changing it', async () => {
+    const user = userEvent.setup()
+    let pending = true
+    const admin: Profile = { ...worker, role: 'ADMIN', displayName: 'Admin fixture' }
+    const adminCalls: string[] = []
+    http.defaults.adapter = async config => {
+      if (config.url === '/auth/login') return response(config, {
+        accessToken: 'admin-token', expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      })
+      if (config.url === '/auth/me') return response(config, { ...admin, passwordChangeRequired: pending })
+      if (config.url === '/auth/password') {
+        pending = false
+        return response(config, null, 204)
+      }
+      if (config.url === '/admin/users') adminCalls.push(config.method ?? '')
+      return response(config, [admin])
+    }
+    render(<MemoryRouter initialEntries={['/admin']}><AuthProvider><App /></AuthProvider></MemoryRouter>)
+    await screen.findByRole('heading', { name: 'Sign in to ShelterTrust' })
+    await authenticate(user)
+    expect(await screen.findByRole('heading', { name: 'Change your initial password' })).toBeVisible()
+    expect(adminCalls).toEqual([])
+    await user.type(screen.getByLabelText('Current password'), 'test-password')
+    await user.type(screen.getByLabelText('New password'), 'new-fixture-password')
+    await user.type(screen.getByLabelText('Confirm new password'), 'new-fixture-password')
+    await user.click(screen.getByRole('button', { name: 'Change password' }))
+    expect(await screen.findByText('Password changed. Sign in with your new password.')).toBeVisible()
+    expect(adminCalls).toEqual([])
+    await authenticate(user)
+    expect(await screen.findByRole('heading', { name: 'Manage users' })).toBeVisible()
+    expect(await screen.findByRole('table', { name: 'Registered users' })).toBeVisible()
+    expect(adminCalls).toEqual(['get'])
   })
 
   it('clears the session when a protected API call responds 401', async () => {

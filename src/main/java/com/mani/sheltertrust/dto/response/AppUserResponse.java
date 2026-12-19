@@ -15,10 +15,10 @@ public record AppUserResponse(
         @NotBlank @Email String email,
         String phoneNumber,
         @NotNull Role role,
-        @NotNull Instant createdAt
+        @NotNull Instant createdAt, boolean passwordChangeRequired
 ) {
     public static AppUserResponse from(AppUsers user) {
         return new AppUserResponse(user.getId(), user.getDisplayName(), user.getEmail(),
-                user.getPhoneNumber(), user.getRole(), user.getCreatedAt());
+                user.getPhoneNumber(), user.getRole(), user.getCreatedAt(), user.isPasswordChangeRequired());
     }
 }

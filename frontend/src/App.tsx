@@ -1,10 +1,12 @@
 import { lazy, Suspense } from 'react'
 import { Link, Navigate, Outlet, Route, Routes } from 'react-router-dom'
-import { useAuth, homeFor } from './context/Auth'
+import { useAuth, sessionPath } from './context/Auth'
 import type { Role } from './types/api'
 import { Workspace } from './layouts/Workspace'
 import { Empty, Loading } from './components/ui'
 import { LoginPage } from './pages/auth/Login'
+import { ChangePasswordPage } from './pages/auth/ChangePassword'
+import { AdminUsersPage } from './pages/admin/AdminUsers'
 import { OutreachDashboard, RequestsPage, ShelterOptions } from './pages/outreach/Overview'
 import { NewRequest } from './pages/outreach/NewRequest'
 import { RequestDetail } from './pages/outreach/RequestDetail'
@@ -16,13 +18,13 @@ const PlanPage = lazy(() => import('./pages/outreach/Plan').then(module => ({ de
 export function RequireRole({ role }: { role: Role }) {
   const { profile } = useAuth()
   if (!profile) return <Navigate to="/login" replace />
-  if (profile.role !== role) return <Navigate to={homeFor(profile.role)} replace />
+  if (profile.passwordChangeRequired || profile.role !== role) return <Navigate to={sessionPath(profile)} replace />
   return <Outlet />
 }
 
 function Home() {
   const { profile } = useAuth()
-  return <Navigate to={profile ? homeFor(profile.role) : '/login'} replace />
+  return <Navigate to={profile ? sessionPath(profile) : '/login'} replace />
 }
 
 function NotFound() {
@@ -33,6 +35,13 @@ export function App() {
   return <Routes>
     <Route path="/" element={<Home />} />
     <Route path="/login" element={<LoginPage />} />
+    <Route path="/change-password" element={<ChangePasswordPage />} />
+    <Route element={<RequireRole role="ADMIN" />}>
+      <Route path="/admin" element={<Workspace />}>
+        <Route index element={<AdminUsersPage />} />
+        <Route path="*" element={<NotFound />} />
+      </Route>
+    </Route>
     <Route element={<RequireRole role="OUTREACH_WORKER" />}>
       <Route path="/outreach" element={<Workspace />}>
         <Route index element={<OutreachDashboard />} />

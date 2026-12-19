@@ -1,7 +1,7 @@
 import axios from 'axios'
 import type {
-  AllocationItem, AssistanceRequest, Coordinates, Extraction, Geocode, Inventory, InventoryInput,
-  Login, Profile, PlanDetails, Projection, RequestInput, ReverseGeocode, Shelter, ShelterAvailability,
+  AllocationItem, AssistanceRequest, ChangePassword, Coordinates, Extraction, Geocode, Inventory, InventoryInput,
+  Login, Profile, PlanDetails, Projection, RegisterUser, RequestInput, ReverseGeocode, Shelter, ShelterAvailability,
   ShelterInput, TransferAction, TransferItem,
 } from '../types/api'
 
@@ -82,6 +82,9 @@ export const api = {
   login: (email: string, password: string) => send<Login>('post', '/auth/login', { email, password }),
   profile: (accessToken: string) =>
     http.get<Profile>('/auth/me', { headers: { Authorization: 'Bearer ' + accessToken } }).then(result => result.data),
+  changePassword: (data: ChangePassword) => send<void>('post', '/auth/password', data),
+  adminUsers: (signal?: AbortSignal) => get<Profile[]>('/admin/users', signal),
+  registerUser: (data: RegisterUser) => send<Profile>('post', '/admin/users', data),
   shelters: (signal?: AbortSignal) => get<ShelterAvailability[]>('/shelters', signal),
   myShelter: (signal?: AbortSignal) => missing(get<Shelter>('/shelters/me', signal)),
   saveShelter: (data: ShelterInput, id?: string) => send<Shelter>(id ? 'put' : 'post', id ? '/shelters/' + id : '/shelters', data),

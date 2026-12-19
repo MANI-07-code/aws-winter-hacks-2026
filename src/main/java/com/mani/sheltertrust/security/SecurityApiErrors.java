@@ -9,6 +9,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.access.AccessDeniedHandler;
 import org.springframework.stereotype.Component;
@@ -40,6 +41,12 @@ final class SecurityApiErrors implements AuthenticationEntryPoint, AccessDeniedH
     @Override
     public void handle(HttpServletRequest request, HttpServletResponse response, AccessDeniedException ignored)
             throws IOException {
+        var authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication != null && authentication.getAuthorities().stream()
+                .anyMatch(authority -> SecurityConfig.PASSWORD_CHANGE_REQUIRED.equals(authority.getAuthority()))) {
+            write(request, response, HttpStatus.FORBIDDEN, "PASSWORD_CHANGE_REQUIRED", "Change your initial password to continue");
+            return;
+        }
         write(request, response, HttpStatus.FORBIDDEN, "FORBIDDEN", "Your role cannot access this resource");
     }
 

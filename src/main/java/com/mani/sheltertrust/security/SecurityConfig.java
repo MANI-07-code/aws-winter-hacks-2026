@@ -32,6 +32,8 @@ import java.util.UUID;
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 public class SecurityConfig {
+    private static final String ADMIN = "ADMIN";
+    static final String PASSWORD_CHANGE_REQUIRED = "PASSWORD_CHANGE_REQUIRED";
     private static final String WORKER = "OUTREACH_WORKER";
     private static final String COORDINATOR = "COORDINATOR";
 
@@ -53,14 +55,16 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> {
                     auth.requestMatchers(HttpMethod.POST, "/api/auth/login").permitAll()
                             .requestMatchers(HttpMethod.GET, "/api/auth/me").authenticated()
-                            .requestMatchers(HttpMethod.HEAD, "/api/auth/me").authenticated();
+                            .requestMatchers(HttpMethod.HEAD, "/api/auth/me").authenticated()
+                            .requestMatchers(HttpMethod.POST, "/api/auth/password").authenticated();
                     if (swagger) {
                         String[] docs = {"/v3/api-docs", "/v3/api-docs/**", "/v3/api-docs.yaml",
                                 "/swagger-ui.html", "/swagger-ui/**"};
                         auth.requestMatchers(HttpMethod.GET, docs).permitAll()
                                 .requestMatchers(HttpMethod.HEAD, docs).permitAll();
                     }
-                    auth.requestMatchers(HttpMethod.POST, "/api/locations/geocode", "/api/locations/reverse-geocode")
+                    auth.requestMatchers("/api/admin", "/api/admin/**").hasRole(ADMIN)
+                            .requestMatchers(HttpMethod.POST, "/api/locations/geocode", "/api/locations/reverse-geocode")
                             .hasAnyRole(WORKER, COORDINATOR)
                             .requestMatchers(HttpMethod.GET, "/api/shelters").hasRole(WORKER)
                             .requestMatchers(HttpMethod.HEAD, "/api/shelters").hasRole(WORKER)
@@ -74,10 +78,15 @@ public class SecurityConfig {
                         .jwt(jwt -> jwt.decoder(tokens.decoder()).jwtAuthenticationConverter(token -> {
                             UUID userId = UUID.fromString(token.getSubject());
                             try {
-                                var role = users.findCurrentRole(userId)
+                                var state = users.findAuthenticationState(userId)
                                         .orElseThrow(() -> new InvalidBearerTokenException("Invalid token subject"));
+                                if (state.getCredentialVersion() != JwtService.credentialVersion(token)) {
+                                    throw new InvalidBearerTokenException("Credentials have changed");
+                                }
+                                String authority = state.getPasswordChangeRequired()
+                                        ? PASSWORD_CHANGE_REQUIRED : "ROLE_" + state.getRole().name();
                                 return new JwtAuthenticationToken(token,
-                                        List.of(new SimpleGrantedAuthority("ROLE_" + role.name())), userId.toString());
+                                        List.of(new SimpleGrantedAuthority(authority)), userId.toString());
                             } catch (DataAccessException | TransactionException unavailable) {
                                 throw new RoleLookupUnavailable(unavailable);
                             }

@@ -122,6 +122,107 @@ class ShelterTrustHttpTests {
     }
 
     @Test
+    void adminRegistrationAndFirstLoginEnforceRolesAndRevokeOldTokens() throws Exception {
+        String usersPath = "/api/admin/users";
+        String passwordPath = AUTH + "/password";
+        String adminEmail = UUID.randomUUID() + "@example.test";
+        String initial = UUID.randomUUID().toString();
+        String renewed = UUID.randomUUID().toString();
+        var adminRequest = new CreateAppUserRequest("Initial Admin", adminEmail, initial, null, Role.ADMIN);
+        var admin = accounts.provisionInitialAdmin(adminRequest);
+        fixtureUsers.add(admin.id());
+        assertThat(admin.passwordChangeRequired()).isTrue();
+        var repeated = accounts.provisionInitialAdmin(
+                new CreateAppUserRequest("Ignored name", adminEmail, renewed, null, Role.ADMIN));
+        assertThat(repeated.id()).isEqualTo(admin.id());
+        expect(get(usersPath, null), 401);
+        String initialAdmin = login(new User(admin.id(), adminEmail, initial));
+        assertError(expect(get(usersPath, initialAdmin), 403), "PASSWORD_CHANGE_REQUIRED", usersPath);
+        assertThat(expect(get(AUTH + "/me", initialAdmin), 200).body.path("passwordChangeRequired").asBoolean()).isTrue();
+        assertError(expect(post(passwordPath, initialAdmin, passwordChange(renewed, initial)), 400),
+                "INVALID_CURRENT_PASSWORD", passwordPath);
+        expect(post(passwordPath, initialAdmin, passwordChange(initial, renewed)), 204);
+        expect(get(AUTH + "/me", initialAdmin), 401);
+        expect(post(AUTH + "/login", null, Map.of("email", adminEmail, "password", initial)), 401);
+        String adminToken = login(new User(admin.id(), adminEmail, renewed));
+        expect(get(REQUESTS, adminToken), 403);
+        expect(get(SHELTERS + "/me", adminToken), 403);
+        expect(post(usersPath, adminToken, registration(adminEmail, initial, Role.ADMIN)), 400);
+
+        for (Role role : List.of(Role.OUTREACH_WORKER, Role.COORDINATOR)) {
+            String email = UUID.randomUUID() + "@example.test";
+            var registered = expect(post(usersPath, adminToken, registration(email, initial, role)), 201);
+            UUID id = UUID.fromString(registered.body.path("id").asText());
+            fixtureUsers.add(id);
+            assertThat(registered.body.path("passwordChangeRequired").asBoolean()).isTrue();
+            assertNoCredentials(registered, initial);
+            expect(post(usersPath, adminToken, registration(email.toUpperCase(java.util.Locale.ROOT), initial, role)), 409);
+            String first = login(new User(id, email, initial));
+            String legacy = sign(id, ISSUER, Instant.now().minusSeconds(3), Instant.now().plusSeconds(60));
+            String workspace = role == Role.COORDINATOR ? "/api/coordinator/allocations" : REQUESTS;
+            assertError(expect(get(workspace, first), 403), "PASSWORD_CHANGE_REQUIRED", workspace);
+            assertError(expect(get(workspace, legacy), 403), "PASSWORD_CHANGE_REQUIRED", workspace);
+            var spoofed = new java.util.HashMap<String, Object>(passwordChange(initial, renewed));
+            spoofed.put("userId", admin.id());
+            expect(post(passwordPath, first, spoofed), 400);
+            expect(post(passwordPath, first, passwordChange(initial, renewed)), 204);
+            expect(get(workspace, first), 401);
+            expect(get(workspace, legacy), 401);
+            expect(post(AUTH + "/login", null, Map.of("email", email, "password", initial)), 401);
+            String ready = login(new User(id, email, renewed));
+            expect(get(workspace, ready), 200);
+            expect(get(usersPath, ready), 403);
+            expect(post(usersPath, ready, registration(email, initial, role)), 403);
+        }
+        var listed = expect(get(usersPath, adminToken), 200);
+        assertThat(listed.body.toString()).contains(adminEmail);
+        assertNoCredentials(listed, renewed);
+    }
+
+    @Test
+    void concurrentPasswordChangesHaveOneWinnerAndIncorrectAttemptsAreLimited() throws Exception {
+        String path = AUTH + "/password";
+        User user = createUser(Role.OUTREACH_WORKER, true);
+        String token = login(user);
+        String firstPassword = UUID.randomUUID().toString();
+        String secondPassword = UUID.randomUUID().toString();
+        try (var executor = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var start = new java.util.concurrent.CountDownLatch(1);
+            var first = executor.submit(() -> {
+                start.await();
+                return post(path, token, passwordChange(user.password, firstPassword));
+            });
+            var second = executor.submit(() -> {
+                start.await();
+                return post(path, token, passwordChange(user.password, secondPassword));
+            });
+            start.countDown();
+            Response one = first.get(12, java.util.concurrent.TimeUnit.SECONDS);
+            Response two = second.get(12, java.util.concurrent.TimeUnit.SECONDS);
+            assertThat(List.of(one.status, two.status)).containsExactlyInAnyOrder(204, 401);
+            String winner = one.status == 204 ? firstPassword : secondPassword;
+            String loser = one.status == 204 ? secondPassword : firstPassword;
+            expect(post(AUTH + "/login", null, Map.of("email", user.email, "password", loser)), 401);
+            String updated = login(new User(user.id, user.email, winner));
+            for (int i = 0; i < 5; i++) {
+                assertError(expect(post(path, updated, passwordChange(user.password, loser)), 400),
+                        "INVALID_CURRENT_PASSWORD", path);
+            }
+            assertError(expect(post(path, updated, passwordChange(winner, loser)), 429),
+                    "PASSWORD_CHANGE_RATE_LIMITED", path);
+        }
+    }
+
+    private static Map<String, Object> registration(String email, String password, Role role) {
+        return Map.of("fullName", "Registered fixture", "email", email, "phoneNumber", "+61123456789",
+                "initialPassword", password, "confirmPassword", password, "role", role);
+    }
+
+    private static Map<String, String> passwordChange(String current, String replacement) {
+        return Map.of("currentPassword", current, "newPassword", replacement, "confirmPassword", replacement);
+    }
+
+    @Test
     void credentialsIssueBearerTokenAndRevealOnlyTheCallersProfile() throws Exception {
         User worker = createUser(Role.OUTREACH_WORKER, true);
         Response login = expect(post(AUTH + "/login", null,
@@ -180,7 +281,7 @@ class ShelterTrustHttpTests {
         String valid = login(worker);
         String expired = sign(worker.id, ISSUER, Instant.now().minusSeconds(60), Instant.now().minusSeconds(10));
         doThrow(new DataAccessResourceFailureException("private SQL failure details"))
-                .when(appUsers).findCurrentRole(worker.id);
+                .when(appUsers).findAuthenticationState(worker.id);
 
         Response unavailable = expect(get(AUTH + "/me", valid), 503);
         assertError(unavailable, "AUTHENTICATION_UNAVAILABLE", AUTH + "/me");

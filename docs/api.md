@@ -38,7 +38,7 @@ Supply development passwords through your local secret management or environment
 
 ## Routes
 
-All routes use JSON. Actor IDs come from the authenticated principal. The API has no account registration route. Use controlled provisioning through `AppUsersService.createUser`, or the opt-in demo setup.
+All routes use JSON. Actor IDs come from the authenticated principal. Administrators register outreach workers and coordinators through protected endpoints. The [Admin guide](admin-provisioning.md) describes first-time provisioning, registration, and required password changes.
 
 | Method and path | Caller | Success and response |
 | --- | --- | --- |
@@ -190,7 +190,7 @@ With both demo switches enabled, the provisioner creates missing accounts and sh
 
 Log in as the outreach worker, submit the sample request, and generate its proposal. Obtain item IDs from the plan detail or signed-in coordinator dashboard. Have A and B accept their allocations, A accept the incoming transfer and B accept the outgoing transfer with transportation confirmed. B then dispatches and A confirms receipt. The plan detail distinguishes projection, pending beds, and physically backed commitments. Confirmation secures resources without recording physical arrivals.
 
-Tokens expire without refresh. The MVP has no account registration or session logout endpoint. Configure HTTPS and signing key rotation for deployments.
+Tokens expire without refresh. The HTTP API has no public signup or session logout endpoint. Password changes revoke existing tokens for that account. Configure HTTPS and signing key rotation for deployments.
 
 ### Login throttling at deployment
 

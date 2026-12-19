@@ -19,6 +19,7 @@ const coordinatorNav = [
   { to: '/coordinator/allocations', title: 'Allocation requests', icon: ClipboardList },
   { to: '/coordinator/transfers', title: 'Resource transfers', icon: Truck },
 ]
+const adminNav = [{ to: '/admin', title: 'Manage users', icon: ShieldCheck }]
 type WorkspaceState = { freshProjection: Projection | null; setFreshProjection: Dispatch<SetStateAction<Projection | null>> }
 export const useWorkspace = () => useOutletContext<WorkspaceState>()
 
@@ -35,9 +36,8 @@ export function Workspace() {
     if (freshProjection && !pathname.endsWith('/plans/' + freshProjection.allocationPlanId)) setFreshProjection(null)
   }, [pathname, freshProjection])
   if (!profile) return null
-  const coordinator = profile.role === 'COORDINATOR'
-  const role = coordinator ? 'Shelter coordinator' : 'Outreach worker'
-  const nav = coordinator ? coordinatorNav : outreachNav
+  const role = { ADMIN: 'Administrator', COORDINATOR: 'Shelter coordinator', OUTREACH_WORKER: 'Outreach worker' }[profile.role]
+  const nav = { ADMIN: adminNav, COORDINATOR: coordinatorNav, OUTREACH_WORKER: outreachNav }[profile.role]
   const section = [...nav].reverse().find(item => pathname === item.to || pathname.startsWith(item.to + '/'))?.title || 'Workspace'
   const initials = profile.displayName.trim().split(/\s+/).slice(0, 2).map(name => name.charAt(0)).join('').toUpperCase()
 

@@ -3,6 +3,7 @@ package com.mani.sheltertrust.web;
 import com.mani.sheltertrust.dto.response.ApiError;
 import com.mani.sheltertrust.location.LocationFailure;
 import com.mani.sheltertrust.extraction.ExtractionFailure;
+import com.mani.sheltertrust.security.AuthenticationService.IncorrectCurrentPassword;
 import com.mani.sheltertrust.security.LoginRateLimiter;
 import com.mani.sheltertrust.dto.response.ApiError.FieldViolation;
 import com.mani.sheltertrust.exception.DuplicateResourceException;
@@ -33,6 +34,11 @@ import java.util.List;
 @RestControllerAdvice
 public class GlobalExceptionHandler {
     private static final Logger LOG = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+
+    @ExceptionHandler(IncorrectCurrentPassword.class)
+    ResponseEntity<ApiError> incorrectCurrentPassword(HttpServletRequest request) {
+        return error(HttpStatus.BAD_REQUEST, "INVALID_CURRENT_PASSWORD", "Current password is incorrect", request);
+    }
 
     @ExceptionHandler(AuthenticationException.class)
     ResponseEntity<ApiError> authentication(HttpServletRequest request) {
@@ -96,11 +102,12 @@ public class GlobalExceptionHandler {
     }
 
     @ExceptionHandler(LoginRateLimiter.LimitExceeded.class)
-    ResponseEntity<ApiError> loginThrottled(LoginRateLimiter.LimitExceeded failure, HttpServletRequest request) {
+    ResponseEntity<ApiError> credentialsThrottled(LoginRateLimiter.LimitExceeded failure, HttpServletRequest request) {
+        boolean changingPassword = request.getRequestURI().endsWith("/auth/password");
         return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
                 .header("Retry-After", Long.toString(failure.retryAfterSeconds()))
-                .body(ApiError.of(HttpStatus.TOO_MANY_REQUESTS, "LOGIN_RATE_LIMITED",
-                        "Too many login attempts. Try again later", request));
+                .body(ApiError.of(HttpStatus.TOO_MANY_REQUESTS, changingPassword ? "PASSWORD_CHANGE_RATE_LIMITED" : "LOGIN_RATE_LIMITED",
+                        changingPassword ? "Too many password change attempts. Try again later" : "Too many login attempts. Try again later", request));
     }
 
     @ExceptionHandler(LocationFailure.class)

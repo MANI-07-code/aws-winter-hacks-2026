@@ -1,10 +1,12 @@
 package com.mani.sheltertrust.web;
 
+import com.mani.sheltertrust.dto.request.ChangePasswordRequest;
 import com.mani.sheltertrust.dto.request.LoginRequest;
 import com.mani.sheltertrust.dto.response.AppUserResponse;
 import com.mani.sheltertrust.dto.response.LoginResponse;
 import com.mani.sheltertrust.security.AuthenticationService;
 import com.mani.sheltertrust.security.LoginRateLimiter;
+import com.mani.sheltertrust.security.JwtService;
 import com.mani.sheltertrust.service.AppUsersService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
@@ -39,6 +41,18 @@ public class AuthController {
         LoginResponse result = rateLimiter.check(request.email(), http.getRemoteAddr(),
                 () -> authentication.login(request));
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(result);
+    }
+
+    @PostMapping("/password")
+    public ResponseEntity<Void> changePassword(@AuthenticationPrincipal Jwt principal,
+                                               @Valid @RequestBody ChangePasswordRequest request,
+                                               HttpServletRequest http) {
+        var userId = Actor.id(principal);
+        rateLimiter.check("password:" + userId, http.getRemoteAddr(), () -> {
+            authentication.changePassword(userId, JwtService.credentialVersion(principal), request);
+            return null;
+        });
+        return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
     }
 
     @GetMapping("/me")

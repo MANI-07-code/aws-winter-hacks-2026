@@ -6,32 +6,35 @@ import type { Profile, Role } from '../types/api'
 type Session = { profile: Profile; expiresAt: number }
 interface AuthState {
   profile: Profile | null
-  notice: string | null
+  notice: { text: string; tone: 'warning' | 'success' } | null
   signIn: (email: string, password: string) => Promise<void>
   signOut: () => void
+  finishPasswordChange: () => void
 }
 const Auth = createContext<AuthState | null>(null)
-export const homeFor = (role: Role) => role === 'COORDINATOR' ? '/coordinator' : '/outreach'
+const roleHomes: Record<Role, string> = { ADMIN: '/admin', COORDINATOR: '/coordinator', OUTREACH_WORKER: '/outreach' }
+export const sessionPath = (profile: Profile) => profile.passwordChangeRequired ? '/change-password' : roleHomes[profile.role]
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
+  const [notice, setNotice] = useState<AuthState['notice']>(null)
   const generation = useRef(0)
-  const clear = useCallback((expired: boolean) => {
+  const clear = useCallback((notice: AuthState['notice'] = null) => {
     generation.current += 1
     setAccessToken(null)
     setSession(null)
-    setNotice(expired ? 'Your session expired. Sign in to continue.' : null)
+    setNotice(notice)
   }, [])
+  const expire = useCallback(() => clear({ text: 'Your session expired. Sign in to continue.', tone: 'warning' }), [clear])
   useEffect(() => {
-    const remove = listenForExpiry(() => clear(true))
+    const remove = listenForExpiry(expire)
     return () => { remove(); setAccessToken(null) }
-  }, [clear])
+  }, [expire])
   useEffect(() => {
     if (!session) return
-    const timer = window.setTimeout(() => clear(true), Math.max(0, session.expiresAt - Date.now()))
+    const timer = window.setTimeout(expire, Math.max(0, session.expiresAt - Date.now()))
     return () => window.clearTimeout(timer)
-  }, [session, clear])
+  }, [session, expire])
 
   async function signIn(email: string, password: string) {
     const attempt = ++generation.current
@@ -40,7 +43,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const profile = await api.profile(login.accessToken)
     const expiresAt = Date.parse(login.expiresAt)
     if (!Number.isFinite(expiresAt) || expiresAt <= Date.now() ||
-        (profile.role !== 'COORDINATOR' && profile.role !== 'OUTREACH_WORKER')) {
+        !Object.hasOwn(roleHomes, profile.role)) {
       throw new Error('Unexpected session data')
     }
     if (attempt === generation.current) {
@@ -49,7 +52,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }
 
-  return <Auth.Provider value={{ profile: session?.profile ?? null, notice, signIn, signOut: () => clear(false) }}>
+  return <Auth.Provider value={{ profile: session?.profile ?? null, notice, signIn, signOut: () => clear(),
+    finishPasswordChange: () => clear({ text: 'Password changed. Sign in with your new password.', tone: 'success' }) }}>
     {children}
   </Auth.Provider>
 }

@@ -33,6 +33,12 @@ public class AppUsers {
     @Column(name = "password_hash")
     private String passwordHash;
 
+    @Column(name = "password_change_required", nullable = false)
+    private boolean passwordChangeRequired;
+
+    @Column(name = "credential_version", nullable = false)
+    private long credentialVersion;
+
     @Pattern(
             regexp = "^\\+?[0-9]{7,15}$",
             message = "Invalid phone number"

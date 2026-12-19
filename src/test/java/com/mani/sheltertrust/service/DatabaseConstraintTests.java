@@ -82,6 +82,29 @@ class DatabaseConstraintTests {
                 .hasMessageContaining("Email address is already registered");
     }
 
+    @Test
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
+    void upgradesExistingV5AccountsWithoutRequiringAPasswordChange() {
+        String schema = "upgrade_" + UUID.randomUUID().toString().replace("-", "");
+        var dataSource = java.util.Objects.requireNonNull(jdbc.getDataSource());
+        var old = org.flywaydb.core.Flyway.configure().dataSource(dataSource)
+                .schemas(schema).target("5").load();
+        try {
+            old.migrate();
+            UUID id = UUID.randomUUID();
+            jdbc.update("insert into " + schema + ".app_user (id, display_name, email, password_hash, role, created_at) "
+                    + "values (?, ?, ?, ?, ?, now())", id, "Legacy fixture", "legacy@example.test", "legacy-hash", "COORDINATOR");
+
+            org.flywaydb.core.Flyway.configure().dataSource(dataSource).schemas(schema).load().migrate();
+            var row = jdbc.queryForMap("select password_hash, role, password_change_required, credential_version from "
+                    + schema + ".app_user where id = ?", id);
+            assertThat(row).containsEntry("password_hash", "legacy-hash").containsEntry("role", "COORDINATOR")
+                    .containsEntry("password_change_required", false).containsEntry("credential_version", 0L);
+        } finally {
+            jdbc.execute("drop schema if exists " + schema + " cascade");
+        }
+    }
+
     private UUID createRequest() {
         UUID workerId = insertUser(UUID.randomUUID() + "@example.test");
         UUID requestId = UUID.randomUUID();

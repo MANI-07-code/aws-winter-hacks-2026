@@ -3,7 +3,7 @@ import type { FormEvent } from 'react'
 import { ArrowRight, BedDouble, Eye, EyeOff, HeartHandshake, ShieldCheck, Truck } from 'lucide-react'
 import { Navigate } from 'react-router-dom'
 import { Button, Field, Notice, Problem } from '../../components/ui'
-import { useAuth, homeFor } from '../../context/Auth'
+import { useAuth, sessionPath } from '../../context/Auth'
 import { useAction } from '../../hooks/requests'
 import { Brand } from '../../layouts/Workspace'
 
@@ -13,7 +13,7 @@ export function LoginPage() {
   const [password, setPassword] = useState('')
   const [visible, setVisible] = useState(false)
   const action = useAction()
-  if (profile) return <Navigate to={homeFor(profile.role)} replace />
+  if (profile) return <Navigate to={sessionPath(profile)} replace />
   function submit(event: FormEvent) {
     event.preventDefault()
     void action.run(async () => { await signIn(email.trim(), password); setPassword('') })
@@ -28,14 +28,14 @@ export function LoginPage() {
         <ul><li><BedDouble size={20} aria-hidden /> Find available shelter</li>
           <li><Truck size={20} aria-hidden /> Coordinate blanket transfers</li></ul>
       </div>
-      <div className="story-footer"><ShieldCheck size={17} aria-hidden /> Secure access for outreach workers and coordinators</div>
+      <div className="story-footer"><ShieldCheck size={17} aria-hidden /> Secure access for your ShelterTrust account</div>
     </section>
     <section className="sign-in-form">
       <div className="login-inner">
         <div className="mobile-login-brand"><Brand /></div>
         <h2>Sign in to ShelterTrust</h2><p>Use your provisioned account to open your workspace.</p>
         <form onSubmit={submit} className="form-stack">
-          {notice && <Notice tone="warning">{notice}</Notice>}
+          {notice && <Notice tone={notice.tone}>{notice.text}</Notice>}
           <Problem error={action.error} />
           <Field label="Email">{id => <input id={id} type="email" autoComplete="username" required value={email}
             placeholder="name@example.org" onChange={e => setEmail(e.target.value)} />}</Field>

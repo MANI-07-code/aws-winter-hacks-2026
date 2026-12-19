@@ -1,8 +1,17 @@
-export type Role = 'OUTREACH_WORKER' | 'COORDINATOR'
+export type Role = 'OUTREACH_WORKER' | 'COORDINATOR' | 'ADMIN'
 export type PlanStatus = 'PROPOSED' | 'APPROVED' | 'CONFIRMED' | 'SUPERSEDED'
 export type TransferStatus = 'PROPOSED' | 'INITIATED' | 'IN_TRANSIT' | 'DELIVERED' | 'REJECTED'
 
-export interface Profile { id: string; displayName: string; email: string; role: Role }
+export interface Profile { id: string; displayName: string; email: string; role: Role; passwordChangeRequired: boolean }
+export interface RegisterUser {
+  fullName: string
+  email: string
+  phoneNumber: string
+  initialPassword: string
+  confirmPassword: string
+  role: Exclude<Role, 'ADMIN'>
+}
+export interface ChangePassword { currentPassword: string; newPassword: string; confirmPassword: string }
 export interface Login { accessToken: string; expiresAt: string }
 export interface Coordinates { latitude: number; longitude: number }
 export interface Located { location: string; latitude: number | null; longitude: number | null }
