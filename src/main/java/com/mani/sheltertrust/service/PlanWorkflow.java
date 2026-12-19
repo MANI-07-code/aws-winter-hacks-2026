@@ -87,6 +87,12 @@ class PlanWorkflow {
         shelters.requireCurrentCoordinator(shelterId, actorId);
     }
 
+    void requireEditableLocation(UUID requestId) {
+        if (plans.existsByRequestIdAndCapacityProtectedTrueAndStatus(requestId, PlanStatus.PROPOSED)) {
+            throw new InvalidBusinessOperationException("Location is locked while approvals are in progress");
+        }
+    }
+
     Work read(UUID planId) {
         return read(plans.findById(planId)
                 .orElseThrow(() -> new ResourceNotFoundException("Allocation plan not found: " + planId)));
@@ -110,9 +116,10 @@ class PlanWorkflow {
     }
 
     static AllocationCommitment allocationCommitment(Allocation row, PlanStatus status) {
-        boolean committed = status == PlanStatus.APPROVED || status == PlanStatus.CONFIRMED;
+        boolean committed = status == PlanStatus.APPROVED || status == PlanStatus.CONFIRMED
+                || (row.getPlan().isCapacityProtected() && row.getApprovedAt() != null);
         return new AllocationCommitment(row.getId(), row.getShelter().getId(), row.getPeople(),
-                row.getWheelchairUsers(), row.getApprovedAt(), row.getPendingBeds(),
+                row.getWheelchairUsers(), row.getApprovedAt(), committed ? row.getPendingBeds() : 0,
                 committed ? row.getPeople() - row.getPendingBeds() : 0);
     }
 
@@ -206,7 +213,7 @@ class PlanWorkflow {
         }
 
         void confirmWhenReady(Map<UUID, ShelterInventory> inventory) {
-            if (transfers.stream().anyMatch(transfer -> transfer.getStatus() != TransferStatus.DELIVERED)) {
+            if (plan.getStatus() != PlanStatus.APPROVED || transfers.stream().anyMatch(transfer -> transfer.getStatus() != TransferStatus.DELIVERED)) {
                 return;
             }
             for (Allocation allocation : allocations) {
@@ -226,7 +233,7 @@ class PlanWorkflow {
             List<AllocationCommitment> commitments = allocations.stream()
                     .map(allocation -> allocationCommitment(allocation, plan.getStatus())).toList();
             List<TransferProgress> progress = transfers.stream().map(PlanWorkflow::transferProgress).toList();
-            return new PlanWorkflowResponse(plan.getId(), plan.getStatus(), plan.getConfirmedAt(), commitments,
+            return new PlanWorkflowResponse(plan.getId(), plan.getStatus(), plan.getConfirmedAt(), plan.isCapacityProtected(), commitments,
                     progress, pendingApprovals());
         }
     }

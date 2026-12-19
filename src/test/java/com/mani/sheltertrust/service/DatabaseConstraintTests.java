@@ -105,6 +105,43 @@ class DatabaseConstraintTests {
         }
     }
 
+    @Test
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
+    void upgradesV6WithoutChargingExistingCommitmentsTwice() {
+        String schema = "upgrade_" + UUID.randomUUID().toString().replace("-", "");
+        var source = java.util.Objects.requireNonNull(jdbc.getDataSource());
+        try {
+            org.flywaydb.core.Flyway.configure().dataSource(source).schemas(schema).target("6").load().migrate();
+            UUID owner = UUID.randomUUID();
+            UUID site = UUID.randomUUID();
+            jdbc.update("insert into " + schema + ".app_user (id, display_name, email, role, created_at) "
+                    + "values (?, 'Legacy', 'legacy@example.test', 'COORDINATOR', now())", owner);
+            jdbc.update("insert into " + schema + ".shelter (id,name,location,has_water,has_toilets,wheelchair_accessible,"
+                    + "coordinator_id,updated_at) values (?, 'A','A',true,true,true,?,now())", site, owner);
+            jdbc.update("insert into " + schema + ".shelter_inventory (shelter_id,beds,blankets,reserved_beds,"
+                    + "pending_beds,outgoing_held,updated_at) values (?,10,15,6,3,4,now())", site);
+            UUID worker = UUID.randomUUID();
+            jdbc.update("insert into " + schema + ".app_user (id, display_name, email, role, created_at) "
+                    + "values (?, 'Worker', 'worker@example.test', 'OUTREACH_WORKER', now())", worker);
+            for (String status : java.util.List.of("PROPOSED", "APPROVED")) {
+                UUID request = UUID.randomUUID();
+                jdbc.update("insert into " + schema + ".assistance_request (id,worker_id,location,total_people,"
+                        + "elderly_count,wheelchair_users,created_at) values (?,?,'Hall',9,0,0,now())", request, worker);
+                jdbc.update("insert into " + schema + ".allocation_plan (id,request_id,baseline_people,status,created_at,"
+                        + "proposal_total_people,proposal_wheelchair_users) values (?,?,6,?,now(),9,0)",
+                        UUID.randomUUID(), request, status);
+            }
+            org.flywaydb.core.Flyway.configure().dataSource(source).schemas(schema).load().migrate();
+            assertThat(jdbc.queryForList("select status from " + schema + ".allocation_plan where capacity_protected",
+                    String.class)).containsExactly("APPROVED");
+            assertThat(jdbc.queryForMap("select * from " + schema + ".shelter_inventory"))
+                    .containsEntry("reserved_beds", 6).containsEntry("pending_beds", 3).containsEntry("outgoing_held", 4)
+                    .containsEntry("protected_beds", 0).containsEntry("protected_blankets", 0).containsEntry("protected_surplus", 0);
+        } finally {
+            jdbc.execute("drop schema if exists " + schema + " cascade");
+        }
+    }
+
     private UUID createRequest() {
         UUID workerId = insertUser(UUID.randomUUID() + "@example.test");
         UUID requestId = UUID.randomUUID();

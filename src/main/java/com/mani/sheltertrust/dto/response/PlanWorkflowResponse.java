@@ -11,6 +11,7 @@ public record PlanWorkflowResponse(
         UUID planId,
         PlanStatus status,
         Instant confirmedAt,
+        boolean capacityProtected,
         List<AllocationCommitment> allocations,
         List<TransferProgress> transfers,
         List<PendingApproval> pendingApprovals

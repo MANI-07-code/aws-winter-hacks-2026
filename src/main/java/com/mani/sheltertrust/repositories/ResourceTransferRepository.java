@@ -41,7 +41,8 @@ public interface ResourceTransferRepository extends JpaRepository<ResourceTransf
 
     @Query("""
             select coalesce(sum(transfer.blankets), 0L) from ResourceTransfer transfer
-            where transfer.recipient.id = :shelterId and transfer.status in :statuses
+            where transfer.recipient.id = :shelterId and (transfer.status in :statuses
+                or (transfer.plan.capacityProtected = true and transfer.status = com.mani.sheltertrust.enums.TransferStatus.PROPOSED))
             """)
     long sumExpectedIncoming(@Param("shelterId") UUID shelterId,
                              @Param("statuses") Collection<TransferStatus> statuses);
@@ -49,7 +50,8 @@ public interface ResourceTransferRepository extends JpaRepository<ResourceTransf
     @Query("""
             select count(transfer) > 0 from ResourceTransfer transfer
             where (transfer.donor.id = :shelterId or transfer.recipient.id = :shelterId)
-                and transfer.status in :statuses
+                and (transfer.status in :statuses or (transfer.plan.capacityProtected = true
+                    and transfer.plan.status <> com.mani.sheltertrust.enums.PlanStatus.CONFIRMED))
             """)
     boolean hasExecutingTransfers(@Param("shelterId") UUID shelterId,
                                   @Param("statuses") Collection<TransferStatus> statuses);

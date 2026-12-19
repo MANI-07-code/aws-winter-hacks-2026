@@ -212,6 +212,16 @@ With both demo switches enabled, the provisioner creates missing accounts and sh
 
 Log in as the outreach worker, submit the sample request, and generate its proposal. Obtain item IDs from the plan detail or signed-in coordinator dashboard. Have A and B accept their allocations, A accept the incoming transfer and B accept the outgoing transfer with transportation confirmed. B then dispatches and A confirms receipt. The plan detail distinguishes projection, pending beds, and physically backed commitments. Confirmation secures resources without recording physical arrivals.
 
+### Independent approvals and inventory
+
+The existing acceptance, dispatch and delivery URLs are unchanged. One transfer signature alone leaves the proposal replaceable. The first accommodation approval or fully signed transfer locks in the plan after validating demand, facilities, routing and inventory. A protected proposal cannot be regenerated or relocated while approvals remain outstanding.
+
+- Inventory excludes `protectedBeds`, `protectedBlankets` and `protectedSurplus` from availability. These counts protect the rest of the plan while decisions are outstanding. They are separate from reservations, pending commitments and outgoing dispatch holds.
+- Accommodation approval converts the shelter’s protected capacity to backed reservations and any shortage to pending beds. Delivery before approval protects incoming blankets for that placement. Delivery after approval converts its pending beds into backed reservations.
+- Both transfer signatures, including donor transport confirmation, move a transfer to `INITIATED` and convert protected surplus to an outgoing hold. Dispatch consumes the hold and physical stock once. Receipt credits stock once.
+- A plan stays `PROPOSED` while any approvals remain. Check `workflow.capacityProtected` and individual transfer states even on a proposal. All approvals produce `APPROVED`. Full backing and all deliveries produce `CONFIRMED`, possibly in that same transaction.
+- V7 preserves existing approved and confirmed inventory. Earlier partial proposal signatures remain conditional until the next effective approval revalidates the plan. Unprotected proposals can still be replaced. Protected plans require completion by the participating coordinators. There is no cancellation or expiry.
+
 Tokens expire without refresh. The HTTP API has no public signup or session logout endpoint. Password changes revoke existing tokens for that account. Configure HTTPS and signing key rotation for deployments.
 
 ### Login throttling at deployment

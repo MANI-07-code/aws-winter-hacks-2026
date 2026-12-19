@@ -89,7 +89,8 @@ public class ShelterInventoryService {
 
     static ShelterInventory stockCounts(PlanningStock stock) {
         return new ShelterInventory(stock.getShelterId(), null, stock.getBeds(), stock.getBlankets(),
-                stock.getReservedBeds(), stock.getPendingBeds(), stock.getOutgoingHeld(), null);
+                stock.getReservedBeds(), stock.getPendingBeds(), stock.getOutgoingHeld(),
+                stock.getProtectedBeds(), stock.getProtectedBlankets(), stock.getProtectedSurplus(), null);
     }
 
     @Transactional
@@ -98,15 +99,16 @@ public class ShelterInventoryService {
         shelters.findOwnedShelterForUpdate(shelterId, coordinatorId);
         ShelterInventory inventory = lockInventory(shelterId);
 
-        if (request.beds() < (long) inventory.getReservedBeds() + inventory.getPendingBeds()) {
+        if (request.beds() < (long) inventory.getReservedBeds() + inventory.getPendingBeds() + inventory.getProtectedBeds()) {
             throw new InvalidBusinessOperationException("Beds cannot be reduced below existing reservations and pending commitments");
         }
-        long committedBlankets = (long) inventory.getReservedBeds() + inventory.getOutgoingHeld();
+        long surplus = (long) inventory.getOutgoingHeld() + inventory.getProtectedSurplus();
+        long committedBlankets = inventory.getReservedBeds() + surplus + inventory.getProtectedBlankets();
         if (request.blankets() < committedBlankets) {
             throw new InvalidBusinessOperationException("Blankets cannot be reduced below reserved and held stock");
         }
 
-        if (inventory.getOutgoingHeld() > 0 && request.blankets() < (long) request.beds() + inventory.getOutgoingHeld()) {
+        if (surplus > 0 && request.blankets() < request.beds() + surplus) {
             throw new InvalidBusinessOperationException("Blankets held for outgoing transfers must remain surplus");
         }
 

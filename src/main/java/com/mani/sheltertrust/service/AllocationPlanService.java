@@ -186,8 +186,8 @@ public class AllocationPlanService {
     }
 
     private static void requireReplaceable(AllocationPlan plan) {
-        if (plan.getStatus() != PlanStatus.PROPOSED) {
-            throw new InvalidBusinessOperationException("An approved or confirmed plan cannot be replaced");
+        if (plan.isCapacityProtected() || plan.getStatus() != PlanStatus.PROPOSED) {
+            throw new InvalidBusinessOperationException("A protected, approved or confirmed plan cannot be replaced");
         }
     }
 

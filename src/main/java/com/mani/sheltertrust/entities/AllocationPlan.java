@@ -69,6 +69,9 @@ public class AllocationPlan {
             updatable = false)
     private Instant createdAt;
 
+    @Column(name = "capacity_protected", nullable = false)
+    private boolean capacityProtected;
+
     @Column(name = "confirmed_at")
     private Instant confirmedAt;
 

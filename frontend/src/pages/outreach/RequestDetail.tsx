@@ -26,7 +26,8 @@ export function RequestDetail() {
   const generation = useAction()
   const data = query.data
   const active = data ? latestPlan(data.history) : null
-  const replaceable = !active || active.projection.status === 'PROPOSED'
+  const locked = active?.projection.status === 'PROPOSED' && active.workflow.capacityProtected
+  const replaceable = !active || (active.projection.status === 'PROPOSED' && !locked)
   function generate() {
     void generation.run(async () => {
       const projection = await api.generate(id)
@@ -49,8 +50,8 @@ export function RequestDetail() {
           <Stat label="Elderly people" value={data.request.elderlyCount} icon={Users} />
           <Stat label="Wheelchair users" value={data.request.wheelchairUsers} icon={Users} /></div>
         <Card><div className="section-heading"><h2>Assistance location</h2>
-          <Button variant="secondary" onClick={() => { setCorrecting(value => !value); setSaved(false) }}>{correcting ? 'Close location editor' : 'Correct location'}</Button></div>
-          {correcting ? <Correction request={data.request} saved={() => { setCorrecting(false); setSaved(true); query.reload() }} />
+          {locked ? <span className="hint">Location locked during approvals</span> : <Button variant="secondary" onClick={() => { setCorrecting(value => !value); setSaved(false) }}>{correcting ? 'Close location editor' : 'Correct location'}</Button>}</div>
+          {correcting && !locked ? <Correction request={data.request} saved={() => { setCorrecting(false); setSaved(true); query.reload() }} />
             : <><p className="flex items-center gap-2"><MapPin size={17} className="icon-muted" aria-hidden />{data.request.location}</p>
               <p className="hint mt-1">{data.request.latitude !== null && data.request.longitude !== null
                 ? data.request.latitude.toFixed(5) + ', ' + data.request.longitude.toFixed(5) : 'Address only · no verified coordinates saved'}</p></>}

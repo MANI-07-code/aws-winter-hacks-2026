@@ -14,6 +14,8 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface AllocationPlanRepository extends JpaRepository<AllocationPlan, UUID> {
+    boolean existsByRequestIdAndCapacityProtectedTrueAndStatus(UUID requestId, PlanStatus status);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select plan from AllocationPlan plan where plan.id = :planId")
     Optional<AllocationPlan> findByIdForUpdate(@Param("planId") UUID planId);

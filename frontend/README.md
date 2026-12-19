@@ -50,6 +50,8 @@ As Admin, open **Register shelter**. Search the address, review the candidates, 
 4. Sign in as `shelter-a@demo.example.test` and `shelter-b@demo.example.test`. In **Allocation requests**, accept each placement. In **Resource transfers**, A accepts the incoming transfer and B accepts the outgoing one with transportation confirmed.
 5. Refresh the outreach plan to see 15 resource-backed and 10 pending. B dispatches and A confirms delivery. Refresh the outreach plan again to see 25 resource-backed and zero pending. The confirmed state describes commitments, since the backend does not track people arriving.
 
+For the reverse order, start with a fresh demonstration database. Accept both sides of the transfer with transportation confirmed, dispatch and record delivery before accepting either placement. The plan remains proposed with zero backed and pending places. A’s 15 blankets are protected. Accepting A then B brings the backed count to 15 then 25 and confirms the plan.
+
 Browser location is requested only after **Use my location** is pressed. Use localhost or HTTPS. When reverse lookup is available, review the suggested address and verify the original GPS coordinates before saving. If permission is denied or lookup is unavailable, enter a site description manually. On an existing request, **Correct location** saves only a verified coordinate pair and address through the location correction endpoint. An affected proposal may require regeneration.
 
 ## Checks and production build

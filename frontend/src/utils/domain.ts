@@ -32,7 +32,7 @@ export function transferAction(transfer: Transfer, status: PlanStatus, shelterId
     if (donor && !transfer.donorAcceptedAt) return 'accept-outgoing'
     if (recipient && !transfer.recipientAcceptedAt) return 'accept-incoming'
   }
-  if (status !== 'APPROVED' || !transfer.donorAcceptedAt || !transfer.recipientAcceptedAt) return null
+  if ((status !== 'APPROVED' && status !== 'PROPOSED') || !transfer.donorAcceptedAt || !transfer.recipientAcceptedAt) return null
   if (donor && transfer.transportationConfirmed && transfer.status === 'INITIATED') return 'dispatch'
   if (recipient && transfer.status === 'IN_TRANSIT') return 'deliver'
   return null

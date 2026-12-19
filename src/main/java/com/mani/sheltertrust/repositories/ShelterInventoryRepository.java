@@ -22,7 +22,8 @@ public interface ShelterInventoryRepository extends JpaRepository<ShelterInvento
                 shelter.hasWater as hasWater, shelter.hasToilets as hasToilets,
                 shelter.wheelchairAccessible as wheelchairAccessible, inventory.beds as beds,
                 inventory.blankets as blankets, inventory.reservedBeds as reservedBeds, inventory.pendingBeds as pendingBeds,
-                inventory.outgoingHeld as outgoingHeld
+                inventory.outgoingHeld as outgoingHeld, inventory.protectedBeds as protectedBeds,
+                inventory.protectedBlankets as protectedBlankets, inventory.protectedSurplus as protectedSurplus
             from ShelterInventory inventory join inventory.shelter shelter
             """)
     List<PlanningStock> findPlanningStock();
@@ -41,5 +42,8 @@ public interface ShelterInventoryRepository extends JpaRepository<ShelterInvento
         int getReservedBeds();
         int getPendingBeds();
         int getOutgoingHeld();
+        int getProtectedBeds();
+        int getProtectedBlankets();
+        int getProtectedSurplus();
     }
 }

@@ -73,6 +73,7 @@ public class AssistanceRequestService {
         requireOwner(requestId, workerId);
         AssistanceRequest request = workflow.lockRequest(requestId);
         requireOwner(requestId, workerId);
+        workflow.requireEditableLocation(requestId);
         request.setLocation(location.location());
         request.setLatitude(location.latitude());
         request.setLongitude(location.longitude());

@@ -33,7 +33,7 @@ const transit: Transfer = {
   donorAcceptedAt: '2026-12-01T00:00:00Z', recipientAcceptedAt: '2026-12-01T00:00:00Z',
 }
 const plan: PlanDetails = {
-  projection, workflow: { planId: 'plan', status: 'APPROVED', confirmedAt: null, allocations: [], transfers: [transit], pendingApprovals: [] },
+  projection, workflow: { capacityProtected: true, planId: 'plan', status: 'APPROVED', confirmedAt: null, allocations: [], transfers: [transit], pendingApprovals: [] },
   physicallyBackedAccommodation: 15, pendingAccommodation: 10, currentTotalPeople: 24,
   currentWheelchairUsers: 2, proposalDemandEstimated: false, routingInputsCurrent: true,
 }
@@ -237,6 +237,9 @@ describe('Plan and coordinator workflow', () => {
     expect(transferAction(proposed, 'PROPOSED', 'a')).toBe('accept-incoming')
     expect(transferAction(proposed, 'PROPOSED', 'b')).toBe('accept-outgoing')
     expect(transferAction(proposed, 'PROPOSED', 'elsewhere')).toBeNull()
+    expect(transferAction(transit, 'PROPOSED', 'a')).toBe('deliver')
+    expect(transferAction({ ...transit, status: 'INITIATED' }, 'PROPOSED', 'b')).toBe('dispatch')
+    expect(transferAction(transit, 'SUPERSEDED', 'a')).toBeNull()
     expect(transferAction(transit, 'APPROVED', 'a')).toBe('deliver')
     expect(transferAction(transit, 'APPROVED', 'b')).toBeNull()
     expect(transferAction({ ...transit, status: 'INITIATED' }, 'APPROVED', 'b')).toBe('dispatch')

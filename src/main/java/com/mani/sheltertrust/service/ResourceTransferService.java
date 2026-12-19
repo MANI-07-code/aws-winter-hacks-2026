@@ -76,13 +76,18 @@ public class ResourceTransferService {
                 .orElseThrow(() -> new InvalidBusinessOperationException("Transfer has no recipient allocation"));
         int convert = Math.min(transfer.getBlankets(), allocation.getPendingBeds());
         long physical = (long) destination.getBlankets() + transfer.getBlankets();
-        if (physical > Integer.MAX_VALUE || destination.getPendingBeds() < allocation.getPendingBeds()) {
+        if (physical > Integer.MAX_VALUE || (allocation.getApprovedAt() != null
+                && destination.getPendingBeds() < allocation.getPendingBeds())) {
             throw new InvalidBusinessOperationException("Recipient stock cannot record the delivery");
         }
 
         destination.setBlankets((int) physical);
-        destination.setPendingBeds(destination.getPendingBeds() - convert);
-        destination.setReservedBeds(destination.getReservedBeds() + convert);
+        if (allocation.getApprovedAt() == null) {
+            destination.setProtectedBlankets(destination.getProtectedBlankets() + convert);
+        } else {
+            destination.setPendingBeds(destination.getPendingBeds() - convert);
+            destination.setReservedBeds(destination.getReservedBeds() + convert);
+        }
         allocation.setPendingBeds(allocation.getPendingBeds() - convert);
         transfer.setStatus(TransferStatus.DELIVERED);
         work.confirmWhenReady(stock);
@@ -92,9 +97,11 @@ public class ResourceTransferService {
     }
 
     private static void requireTransition(Work work, ResourceTransfer transfer, TransferStatus expected) {
-        if (work.plan().getStatus() != PlanStatus.APPROVED || transfer.getStatus() != expected
+        boolean executable = work.plan().getStatus() == PlanStatus.APPROVED
+                || (work.plan().getStatus() == PlanStatus.PROPOSED && work.plan().isCapacityProtected());
+        if (!executable || transfer.getStatus() != expected
                 || transfer.getDonorAcceptedAt() == null || transfer.getRecipientAcceptedAt() == null) {
-            throw new InvalidBusinessOperationException("Transfer must be " + expected + " under an approved plan");
+            throw new InvalidBusinessOperationException("Transfer must be " + expected + " under an active protected plan");
         }
     }
 }

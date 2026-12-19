@@ -54,17 +54,27 @@ public class ShelterInventory {
     @Column(name = "outgoing_held", nullable = false)
     private Integer outgoingHeld = 0;
 
+    // Capacity for participants whose approvals are still outstanding.
+    @Column(name = "protected_beds", nullable = false)
+    private int protectedBeds;
+
+    @Column(name = "protected_blankets", nullable = false)
+    private int protectedBlankets;
+
+    @Column(name = "protected_surplus", nullable = false)
+    private int protectedSurplus;
+
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
     @Transient
     public int getAvailableBeds() {
-        return beds - reservedBeds - pendingBeds;
+        return beds - reservedBeds - pendingBeds - protectedBeds;
     }
 
     @Transient
     public int getAvailableBlankets() {
-        return blankets - reservedBeds - outgoingHeld;
+        return blankets - reservedBeds - outgoingHeld - protectedBlankets - protectedSurplus;
     }
 
     @Transient
@@ -78,14 +88,14 @@ public class ShelterInventory {
     @Transient
     public int getTransferableBlankets() {
         return (int) Math.max(
-                0L, (long) blankets - beds - outgoingHeld
+                0L, (long) blankets - beds - outgoingHeld - protectedSurplus
         );
     }
 
     @AssertTrue(message = "Reserved and pending beds cannot exceed bed count")
     public boolean isBedReservationValid() {
         return beds == null || reservedBeds == null || pendingBeds == null
-                || (long) reservedBeds + pendingBeds <= beds;
+                || (long) reservedBeds + pendingBeds + protectedBeds <= beds;
     }
 
     @AssertTrue(message = "Reserved and held blankets exceed available stock")
@@ -96,7 +106,7 @@ public class ShelterInventory {
             return true;
         }
 
-        return (long) reservedBeds + outgoingHeld <= blankets;
+        return (long) reservedBeds + outgoingHeld + protectedBlankets + protectedSurplus <= blankets;
     }
 
     @PrePersist

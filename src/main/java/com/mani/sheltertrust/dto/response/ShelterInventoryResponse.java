@@ -14,6 +14,9 @@ public record ShelterInventoryResponse(
         @PositiveOrZero int reservedBeds,
         @PositiveOrZero int pendingBeds,
         @PositiveOrZero int outgoingHeld,
+        @PositiveOrZero int protectedBeds,
+        @PositiveOrZero int protectedBlankets,
+        @PositiveOrZero int protectedSurplus,
         @PositiveOrZero int availableBeds,
         @PositiveOrZero int availableBlankets,
         @PositiveOrZero int usableCapacity,
@@ -23,6 +26,7 @@ public record ShelterInventoryResponse(
     public static ShelterInventoryResponse from(ShelterInventory inventory) {
         return new ShelterInventoryResponse(inventory.getShelterId(), inventory.getBeds(),
                 inventory.getBlankets(), inventory.getReservedBeds(), inventory.getPendingBeds(), inventory.getOutgoingHeld(),
+                inventory.getProtectedBeds(), inventory.getProtectedBlankets(), inventory.getProtectedSurplus(),
                 inventory.getAvailableBeds(), inventory.getAvailableBlankets(), inventory.getUsableCapacity(),
                 inventory.getTransferableBlankets(), inventory.getUpdatedAt());
     }

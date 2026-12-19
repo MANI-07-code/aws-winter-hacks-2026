@@ -64,7 +64,7 @@ public class AllocationApprovalService {
         Work work = workflow.load(planId);
         Allocation allocation = work.allocation(allocationId);
         return accept(work, allocation.getShelter().getId(), coordinatorId,
-                allocation.getApprovedAt(), allocation::setApprovedAt);
+                allocation, allocation.getApprovedAt(), allocation::setApprovedAt);
     }
 
     public PlanWorkflowResponse acceptIncomingTransfer(@NotNull UUID planId, @NotNull UUID transferId,
@@ -73,7 +73,7 @@ public class AllocationApprovalService {
         Work work = workflow.load(planId);
         ResourceTransfer transfer = work.transfer(transferId);
         return accept(work, transfer.getRecipient().getId(), coordinatorId,
-                transfer.getRecipientAcceptedAt(), transfer::setRecipientAcceptedAt);
+                null, transfer.getRecipientAcceptedAt(), transfer::setRecipientAcceptedAt);
     }
 
     public PlanWorkflowResponse acceptOutgoingTransfer(@NotNull UUID planId, @NotNull UUID transferId,
@@ -81,7 +81,7 @@ public class AllocationApprovalService {
         workflow.requireTransferCoordinator(planId, transferId, coordinatorId, true);
         Work work = workflow.load(planId);
         ResourceTransfer transfer = work.transfer(transferId);
-        return accept(work, transfer.getDonor().getId(), coordinatorId, transfer.getDonorAcceptedAt(), acceptedAt -> {
+        return accept(work, transfer.getDonor().getId(), coordinatorId, null, transfer.getDonorAcceptedAt(), acceptedAt -> {
             if (!transportationAvailable) {
                 throw new InvalidBusinessOperationException("Confirm transportation before accepting the outgoing transfer");
             }
@@ -89,7 +89,8 @@ public class AllocationApprovalService {
         });
     }
 
-    private PlanWorkflowResponse accept(Work work, UUID shelterId, UUID coordinatorId, Instant alreadyAccepted,
+    private PlanWorkflowResponse accept(Work work, UUID shelterId, UUID coordinatorId,
+                                        Allocation acceptedAllocation, Instant alreadyAccepted,
                                         Consumer<Instant> recordAcceptance) {
         Map<UUID, Shelter> locked = workflow.lockShelters(work);
         shelters.lockAndRequireCurrentCoordinator(shelterId, coordinatorId);
@@ -109,20 +110,50 @@ public class AllocationApprovalService {
 
         // Use PostgreSQL timestamp precision for both the first response and retries.
         recordAcceptance.accept(Instant.now().truncatedTo(ChronoUnit.MICROS));
+        // A single transfer signature is conditional. The first effective decision protects
+        // the complete feasible plan, including participants still awaiting approval.
+        boolean first = !work.plan().isCapacityProtected();
+        if (acceptedAllocation == null && work.transfers().stream().noneMatch(AllocationApprovalService::ready)) {
+            return work.response();
+        }
+        Map<UUID, ShelterInventory> stock = workflow.lockInventory(work);
+        long people = validate(work, locked);
+        if (first) {
+            protectCapacity(work, locked, stock);
+            work.plan().setCapacityProtected(true);
+        }
+        for (Allocation row : work.allocations()) {
+            if (row.getApprovedAt() != null && (first || row == acceptedAllocation)) {
+                commitAccommodation(row, stock.get(row.getShelter().getId()));
+            }
+        }
+        for (ResourceTransfer route : work.transfers()) {
+            if (ready(route)) {
+                ShelterInventory donor = stock.get(route.getDonor().getId());
+                int quantity = route.getBlankets();
+                donor.setProtectedSurplus(donor.getProtectedSurplus() - quantity);
+                donor.setOutgoingHeld(donor.getOutgoingHeld() + quantity);
+                route.setStatus(TransferStatus.INITIATED);
+            }
+        }
         if (work.pendingApprovals().isEmpty()) {
-            commit(work, locked);
+            work.plan().setStatus(PlanStatus.APPROVED);
+            work.confirmWhenReady(stock);
+            notifications.planApproved(work.plan(), people);
         }
         return work.response();
     }
 
-    private void commit(Work work, Map<UUID, Shelter> locked) {
-        Map<UUID, ShelterInventory> stock = workflow.lockInventory(work);
-        Map<UUID, Allocation> byShelter = new HashMap<>();
+    private static boolean ready(ResourceTransfer route) {
+        return route.getStatus() == TransferStatus.PROPOSED
+                && route.getDonorAcceptedAt() != null && route.getRecipientAcceptedAt() != null;
+    }
+
+    private static long validate(Work work, Map<UUID, Shelter> locked) {
         long people = 0;
         long wheelchair = 0;
         for (Allocation allocation : work.allocations()) {
             UUID shelterId = allocation.getShelter().getId();
-            byShelter.put(shelterId, allocation);
             people += allocation.getPeople();
             wheelchair += allocation.getWheelchairUsers();
             if (allocation.getWheelchairUsers() > 0 && !locked.get(shelterId).getWheelchairAccessible()) {
@@ -135,7 +166,12 @@ public class AllocationApprovalService {
                 || people - wheelchair > (long) request.getTotalPeople() - request.getWheelchairUsers()) {
             throw new InvalidBusinessOperationException("Plan allocations no longer match the assistance request");
         }
+        return people;
+    }
 
+    private void protectCapacity(Work work, Map<UUID, Shelter> locked, Map<UUID, ShelterInventory> stock) {
+        Map<UUID, Allocation> byShelter = new HashMap<>();
+        work.allocations().forEach(row -> byShelter.put(row.getShelter().getId(), row));
         Map<UUID, Long> outgoing = new HashMap<>();
         Map<UUID, Long> incoming = new HashMap<>();
         for (ResourceTransfer transfer : work.transfers()) {
@@ -168,14 +204,9 @@ public class AllocationApprovalService {
                 reserve(allocation, capacity, (int) owed, expected);
             }
             if (owed > 0) {
-                capacity.setOutgoingHeld(capacity.getOutgoingHeld() + (int) owed);
+                capacity.setProtectedSurplus(capacity.getProtectedSurplus() + (int) owed);
             }
         }
-
-        work.transfers().forEach(transfer -> transfer.setStatus(TransferStatus.INITIATED));
-        work.plan().setStatus(PlanStatus.APPROVED);
-        work.confirmWhenReady(stock);
-        notifications.planApproved(work.plan(), people);
     }
 
     private static void reserve(Allocation allocation, ShelterInventory stock, int outgoing, long incoming) {
@@ -187,7 +218,18 @@ public class AllocationApprovalService {
         if (pending > incoming) {
             throw new InvalidBusinessOperationException("Insufficient blankets for allocation at shelter " + stock.getShelterId());
         }
+        // Per-allocation shortage also identifies how much protected stock belongs to
+        // this plan. Only approved allocations contribute to inventory pending beds.
         allocation.setPendingBeds(pending);
+        stock.setProtectedBeds(stock.getProtectedBeds() + allocation.getPeople());
+        stock.setProtectedBlankets(stock.getProtectedBlankets() + backed);
+    }
+
+    private static void commitAccommodation(Allocation allocation, ShelterInventory stock) {
+        int pending = allocation.getPendingBeds();
+        int backed = allocation.getPeople() - pending;
+        stock.setProtectedBeds(stock.getProtectedBeds() - allocation.getPeople());
+        stock.setProtectedBlankets(stock.getProtectedBlankets() - backed);
         stock.setPendingBeds(stock.getPendingBeds() + pending);
         stock.setReservedBeds(stock.getReservedBeds() + backed);
     }

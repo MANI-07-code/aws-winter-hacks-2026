@@ -24,7 +24,8 @@ public final class AdminMonitoring {
                              boolean hasWater, boolean hasToilets, boolean wheelchairAccessible,
                              UUID coordinatorId, String coordinatorName, OffsetDateTime updatedAt,
                              Integer beds, Integer blankets, Integer reservedBeds, Integer pendingBeds,
-                             Integer outgoingHeld, OffsetDateTime inventoryUpdatedAt) { }
+                             Integer outgoingHeld, Integer protectedBeds, Integer protectedBlankets,
+                             Integer protectedSurplus, OffsetDateTime inventoryUpdatedAt) { }
 
     public enum RequestStatus { AWAITING_PLAN, PROPOSED, APPROVED, CONFIRMED }
 

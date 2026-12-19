@@ -67,7 +67,6 @@ class AccommodationWorkflowTests {
         Site a = site("Shelter A", 15, 5, false, true);
         Site b = site("Shelter B", 10, 30, true, true);
         Site c = site("Shelter C", 12, 12, true, false);
-        List<Map<String, Object>> before = inventoryRows();
         Proposal proposal = propose(25, 5, 2);
         PlanWorkflowResponse initial = view(proposal);
         assertThat(proposal.response.baselinePeople()).isEqualTo(15);
@@ -86,7 +85,12 @@ class AccommodationWorkflowTests {
         accept(proposal, b);
         approvals.acceptIncomingTransfer(proposal.id(), route.transferId(), a.owner);
         assertThat(view(proposal).status()).isEqualTo(PlanStatus.PROPOSED);
-        assertThat(inventoryRows()).isEqualTo(before);
+        assertStock(a, 5, 5, 10, 0);
+        assertStock(b, 30, 10, 0, 0);
+        assertThat(stock(b).protectedSurplus()).isEqualTo(10);
+        assertThat(stock(b).transferableBlankets()).isEqualTo(10);
+        assertThatThrownBy(() -> plans.generatePlan(proposal.request, proposal.worker))
+                .isInstanceOf(InvalidBusinessOperationException.class);
 
         PlanWorkflowResponse approved = approvals.acceptOutgoingTransfer(proposal.id(), route.transferId(), b.owner, true);
         assertThat(approved.status()).isEqualTo(PlanStatus.APPROVED);
@@ -109,6 +113,55 @@ class AccommodationWorkflowTests {
         assertThat(delivered.transfers().getFirst().status()).isEqualTo(TransferStatus.DELIVERED);
         assertThat(delivered.allocations()).extracting(AllocationCommitment::reservedBeds).containsExactlyInAnyOrder(15, 10);
         assertStock(a, 15, 15, 0, 0);
+        assertStock(b, 20, 10, 0, 0);
+        assertStock(c, 12, 0, 0, 0);
+        assertThat(stock(a).blankets() + stock(b).blankets()).isEqualTo(35);
+    }
+
+    @Test
+    void transferFirstProtectsBothSheltersUntilFinalAccommodationApproval() {
+        Site a = site("Shelter A", 15, 5, false, true);
+        Site b = site("Shelter B", 10, 30, true, true);
+        Site c = site("Shelter C", 12, 12, true, false);
+        Proposal p = propose(25, 5, 2);
+        assertThat(p.response.baselinePeople()).isEqualTo(15);
+        assertThat(p.response.projectedAccommodatedPeople()).isEqualTo(25);
+        assertThat(allocation(p, b).wheelchairUsers()).isEqualTo(2);
+        UUID id = view(p).transfers().getFirst().transferId();
+        approvals.acceptOutgoingTransfer(p.id(), id, b.owner, true);
+        assertThat(view(p).capacityProtected()).isFalse();
+        var ready = approvals.acceptIncomingTransfer(p.id(), id, a.owner);
+        assertThat(ready.capacityProtected()).isTrue();
+        assertThat(ready.transfers().getFirst().status()).isEqualTo(TransferStatus.INITIATED);
+        assertThat(approvals.acceptIncomingTransfer(p.id(), id, a.owner)).isEqualTo(ready);
+        assertStock(b, 30, 0, 0, 10);
+        assertThat(stock(a).availableBeds()).isZero();
+        assertThat(stock(a).availableBlankets()).isZero();
+        assertThat(allocation(p, a).pendingBeds()).isZero();
+        var sent = execution.dispatch(p.id(), id, b.owner);
+        assertThat(execution.dispatch(p.id(), id, b.owner)).isEqualTo(sent);
+        assertStock(b, 20, 0, 0, 0);
+        assertThatThrownBy(() -> plans.generatePlan(p.request, p.worker))
+                .isInstanceOf(InvalidBusinessOperationException.class);
+        var delivered = execution.deliver(p.id(), id, a.owner);
+        assertThat(execution.deliver(p.id(), id, a.owner)).isEqualTo(delivered);
+        assertThat(delivered.status()).isEqualTo(PlanStatus.PROPOSED);
+        assertThat(delivered.pendingApprovals()).hasSize(2);
+        assertThat(stock(a).protectedBlankets()).isEqualTo(15);
+        assertStock(a, 15, 0, 0, 0);
+        assertThatThrownBy(() -> inventory.updateInventory(a.id, a.owner, new ShelterInventoryRequest(15, 14)))
+                .isInstanceOf(InvalidBusinessOperationException.class);
+        assertThatThrownBy(() -> shelters.updateShelter(b.id, b.owner,
+                new ShelterRequest("Shelter B", "Moved", true, true, true)))
+                .isInstanceOf(InvalidBusinessOperationException.class);
+        assertThat(propose(25, 5, 2).response.projectedAccommodatedPeople()).isZero();
+        accept(p, a);
+        assertStock(a, 15, 15, 0, 0);
+        assertThat(allocation(p, a).reservedBeds()).isEqualTo(15);
+        assertThat(view(p).confirmedAt()).isNull();
+        var confirmed = accept(p, b);
+        assertThat(confirmed.status()).isEqualTo(PlanStatus.CONFIRMED);
+        assertThat(accept(p, b)).isEqualTo(confirmed);
         assertStock(b, 20, 10, 0, 0);
         assertStock(c, 12, 0, 0, 0);
         assertThat(stock(a).blankets() + stock(b).blankets()).isEqualTo(35);
@@ -181,7 +234,7 @@ class AccommodationWorkflowTests {
         PlanWorkflowResponse conditional = view(proposal);
         assertThat(accept(proposal, a)).isEqualTo(conditional);
         assertThat(conditional.status()).isEqualTo(PlanStatus.PROPOSED);
-        assertStock(a, 0, 0, 0, 0);
+        assertStock(a, 0, 0, 3, 0);
         approvals.acceptIncomingTransfer(proposal.id(), route, a.owner);
         PlanWorkflowResponse incoming = view(proposal);
         assertThat(approvals.acceptIncomingTransfer(proposal.id(), route, a.owner)).isEqualTo(incoming);
@@ -383,11 +436,14 @@ class AccommodationWorkflowTests {
         Proposal first = propose(8, 0, 0);
         Proposal second = propose(8, 0, 0);
         try {
-            UUID route1 = prepareTransfer(first, a);
-            UUID route2 = prepareTransfer(second, a);
+            UUID route1 = signIncoming(first, a);
+            UUID route2 = signIncoming(second, a);
             race(() -> approvals.acceptOutgoingTransfer(first.id(), route1, b.owner, true),
                     () -> approvals.acceptOutgoingTransfer(second.id(), route2, b.owner, true), "transferable blankets");
 
+            assertThat(view(first).transfers().getFirst().status()).isEqualTo(TransferStatus.INITIATED);
+            assertThat(stock(a).protectedBeds()).isEqualTo(8);
+            accept(first, a);
             assertThat(view(first).status()).isEqualTo(PlanStatus.APPROVED);
             assertThat(view(second).status()).isEqualTo(PlanStatus.PROPOSED);
             assertThat(view(second).transfers().getFirst().donorAcceptedAt()).isNull();
@@ -400,23 +456,22 @@ class AccommodationWorkflowTests {
 
     @Test
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
-    void failedFinalApprovalRollsBackAllSheltersAndCanBeRegenerated() {
+    void failedFirstCommitmentRollsBackAllSheltersAndCanBeRegenerated() {
         Site a = site("First", 4, 4, true, true);
         Site b = site("Second", 4, 4, true, true);
         Proposal proposal = propose(8, 0, 0);
         try {
             Site earlier = a.id.compareTo(b.id) < 0 ? a : b;
             Site later = earlier.equals(a) ? b : a;
-            accept(proposal, earlier);
             inventory.updateInventory(later.id, later.owner, new ShelterInventoryRequest(3, 4));
             List<Map<String, Object>> before = inventoryRows();
 
-            assertThatThrownBy(() -> accept(proposal, later))
+            assertThatThrownBy(() -> accept(proposal, earlier))
                     .isInstanceOf(InvalidBusinessOperationException.class).hasMessageContaining("beds");
 
             PlanWorkflowResponse rejected = view(proposal);
             assertThat(rejected.status()).isEqualTo(PlanStatus.PROPOSED);
-            assertThat(rejected.pendingApprovals()).hasSize(1);
+            assertThat(rejected.pendingApprovals()).hasSize(2);
             assertThat(inventoryRows()).isEqualTo(before);
             assertStock(earlier, 4, 0, 0, 0);
             assertStock(later, 4, 0, 0, 0);
@@ -590,11 +645,11 @@ class AccommodationWorkflowTests {
         Proposal second = propose(8, 0, 0);
         List<Proposal> proposals = new ArrayList<>(List.of(first, second));
         try {
-            UUID firstRoute = prepareTransfer(first, a);
-            UUID secondRoute = prepareTransfer(second, a);
-            race(() -> approvals.acceptOutgoingTransfer(first.id(), firstRoute, b.owner, true),
-                    () -> approvals.acceptOutgoingTransfer(second.id(), secondRoute, b.owner, true), "beds");
+            UUID firstRoute = signIncoming(first, a);
+            signIncoming(second, a);
+            race(() -> accept(first, a), () -> accept(second, a), "beds");
             assertStock(a, 0, 0, 8, 0);
+            approvals.acceptOutgoingTransfer(first.id(), firstRoute, b.owner, true);
             assertStock(b, 20, 0, 0, 8);
             assertThat(view(second).status()).isEqualTo(PlanStatus.PROPOSED);
 
@@ -663,6 +718,101 @@ class AccommodationWorkflowTests {
         }
     }
 
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    @Timeout(30)
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void deliveryAndAccommodationApprovalSerializeInEitherOrder(boolean deliveryFirst) {
+        Site a = site("Recipient", 7, 2, true, true);
+        Site b = site("Donor", 0, 9, true, true);
+        Proposal plan = propose(7, 0, 0);
+        try (ExecutorService executor = Executors.newSingleThreadExecutor()) {
+            UUID route = signIncoming(plan, a);
+            approvals.acceptOutgoingTransfer(plan.id(), route, b.owner, true);
+            execution.dispatch(plan.id(), route, b.owner);
+            UUID placement = allocation(plan, a).allocationId();
+            Future<PlanWorkflowResponse> waiting = transaction().execute(status -> {
+                if (deliveryFirst) {
+                    execution.deliver(plan.id(), route, a.owner);
+                    assertThat(stock(a).protectedBlankets()).isEqualTo(7);
+                    assertStock(a, 7, 0, 0, 0);
+                } else {
+                    approvals.acceptAllocation(plan.id(), placement, a.owner);
+                    assertStock(a, 2, 2, 5, 0);
+                }
+                var second = executor.submit(() -> deliveryFirst
+                        ? approvals.acceptAllocation(plan.id(), placement, a.owner)
+                        : execution.deliver(plan.id(), route, a.owner));
+                assertThat(awaitDatabaseLock()).isTrue();
+                return second;
+            });
+            assertThat(await(waiting).status()).isEqualTo(PlanStatus.CONFIRMED);
+            assertThat(view(plan).confirmedAt()).isNotNull();
+            assertStock(a, 7, 7, 0, 0);
+            assertStock(b, 4, 0, 0, 0);
+            assertThat(stock(a).protectedBlankets()).isZero();
+            assertThat(stock(a).protectedBeds()).isZero();
+        } finally {
+            cleanup(List.of(plan), List.of(a, b));
+        }
+    }
+
+    @Test
+    @Timeout(30)
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void firstAccommodationApprovalProtectsDonorSurplusAgainstConcurrentEdit() throws Exception {
+        Site a = site("Recipient", 7, 2, true, true);
+        Site b = site("Donor", 3, 9, true, true);
+        Proposal plan = propose(10, 0, 0);
+        try {
+            // Nine blankets still cover the three beds. Six would consume protected surplus.
+            race(() -> accept(plan, a),
+                    () -> inventory.updateInventory(b.id, b.owner, new ShelterInventoryRequest(3, 6)), "held");
+            assertThat(view(plan).status()).isEqualTo(PlanStatus.PROPOSED);
+            assertStock(a, 2, 2, 5, 0);
+            assertStock(b, 9, 0, 0, 0);
+            assertThat(stock(b).protectedBeds()).isEqualTo(3);
+            assertThat(stock(b).protectedBlankets()).isEqualTo(3);
+            assertThat(stock(b).protectedSurplus()).isEqualTo(5);
+            assertThat(stock(b).transferableBlankets()).isOne();
+            inventory.updateInventory(b.id, b.owner, new ShelterInventoryRequest(3, 8));
+            assertThat(stock(b).transferableBlankets()).isZero();
+            assertThatThrownBy(() -> inventory.updateInventory(b.id, b.owner, new ShelterInventoryRequest(2, 8)))
+                    .isInstanceOf(InvalidBusinessOperationException.class);
+            assertThatThrownBy(() -> inventory.updateInventory(a.id, a.owner,
+                    new ShelterInventoryRequest(7, Integer.MAX_VALUE - 4)))
+                    .isInstanceOf(InvalidBusinessOperationException.class).hasMessageContaining("capacity");
+            assertThat(approveAll(plan, List.of(a, b)).status()).isEqualTo(PlanStatus.APPROVED);
+            assertStock(b, 8, 3, 0, 5);
+            assertThat(stock(b).protectedSurplus()).isZero();
+        } finally {
+            cleanup(List.of(plan), List.of(a, b));
+        }
+    }
+
+    @Test
+    void legacyConditionalPlacementBecomesCommittedOnceOnEffectiveTransferApproval() {
+        Site a = site("Recipient", 7, 2, true, true);
+        Site b = site("Donor", 0, 9, true, true);
+        Proposal plan = propose(7, 0, 0);
+        UUID route = signIncoming(plan, a);
+        // V6 persisted conditional acceptances on PROPOSED plans without touching stock.
+        entityManager.flush();
+        jdbc.update("update allocation set approved_at = now() where plan_id = ?", plan.id());
+        entityManager.clear();
+        assertThat(view(plan).capacityProtected()).isFalse();
+        assertThat(allocation(plan, a).reservedBeds()).isZero();
+        assertStock(a, 2, 0, 0, 0);
+        var approved = approvals.acceptOutgoingTransfer(plan.id(), route, b.owner, true);
+        assertThat(approved.status()).isEqualTo(PlanStatus.APPROVED);
+        assertThat(accept(plan, a)).isEqualTo(approved);
+        assertStock(a, 2, 2, 5, 0);
+        assertStock(b, 9, 0, 0, 5);
+        execution.dispatch(plan.id(), route, b.owner);
+        assertThat(execution.deliver(plan.id(), route, a.owner).status()).isEqualTo(PlanStatus.CONFIRMED);
+        assertStock(a, 7, 7, 0, 0);
+    }
+
     private List<String> planStatuses(Proposal proposal) {
         return jdbc.queryForList("select status from allocation_plan where request_id = ?", String.class, proposal.request);
     }
@@ -715,6 +865,10 @@ class AccommodationWorkflowTests {
 
     private UUID prepareTransfer(Proposal proposal, Site recipient) {
         accept(proposal, recipient);
+        return signIncoming(proposal, recipient);
+    }
+
+    private UUID signIncoming(Proposal proposal, Site recipient) {
         UUID transfer = view(proposal).transfers().getFirst().transferId();
         approvals.acceptIncomingTransfer(proposal.id(), transfer, recipient.owner);
         return transfer;

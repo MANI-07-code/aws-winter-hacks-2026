@@ -62,6 +62,8 @@ export function AdminRecordDetailPage() {
         {row.beds === null ? <Notice>Inventory has not been initialized.</Notice> : <Facts title="Inventory" entries={[
           ['Physical beds', row.beds], ['Physical blankets', row.blankets],
           ['Backed reservations', row.reservedBeds], ['Pending commitments', row.pendingBeds],
+          ['Beds awaiting approval', row.protectedBeds], ['Blankets awaiting accommodation approval', row.protectedBlankets],
+          ['Surplus awaiting transfer approval', row.protectedSurplus],
           ['Outgoing blanket holds', row.outgoingHeld], ['Physically occupied beds', 'Not tracked'],
           ['Inventory last updated', timestamp(row.inventoryUpdatedAt)],
         ]} />}

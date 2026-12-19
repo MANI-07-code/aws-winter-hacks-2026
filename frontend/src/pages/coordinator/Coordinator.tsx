@@ -120,6 +120,8 @@ function InventorySummary({ inventory }: { inventory: Inventory }) {
     <Card><div className="section-heading"><h2>Physical stock and commitments</h2><span className="hint">Updated {dateLabel(inventory.updatedAt)}</span></div>
       <dl className="grid grid-cols-2 gap-4 md:grid-cols-3">
         {([['Physical beds', inventory.beds], ['Physical blankets', inventory.blankets], ['Reserved beds', inventory.reservedBeds],
+          ['Beds awaiting approval', inventory.protectedBeds], ['Blankets awaiting accommodation approval', inventory.protectedBlankets],
+          ['Surplus awaiting transfer approval', inventory.protectedSurplus],
           ['Pending bed commitments', inventory.pendingBeds], ['Outgoing blanket holds', inventory.outgoingHeld],
           ['Transferable blankets', inventory.transferableBlankets]] as const).map(([label, value]) =>
           <div key={label}><dt className="hint">{label}</dt><dd className="text-lg font-bold">{value}</dd></div>)}
@@ -155,14 +157,14 @@ export function AllocationsPage() {
   const [saved, setSaved] = useState(false)
   const action = useAction()
   return <>
-    <Heading title="Allocation requests" subtitle="Review placements assigned to your shelter and accept the ones awaiting your approval."
+    <Heading title="Allocation requests" subtitle="Accept placements independently of transfers. Beds are reserved immediately. Pending places need incoming blankets."
       action={<Button variant="secondary" disabled={query.loading} onClick={query.reload}><RefreshCw size={16} aria-hidden />Refresh</Button>} />
     <div className="flow"><Problem error={query.error} retry={query.reload} />{query.loading && <Loading />}
       {saved && <Notice tone="success">Allocation acceptance recorded.</Notice>}
       {query.data && !query.data.shelter && <NoShelter />}
       {query.data?.shelter && !query.data.allocations.length && <Card><Empty title="No allocations assigned" detail="New recommendations involving your shelter will appear here." /></Card>}
       {query.data?.shelter && query.data.allocations.map(item => <Card key={item.allocation.allocationId}>
-        <div className="section-heading"><h2>{item.allocation.people} people assigned</h2><Status status={item.planStatus} /></div>
+        <div className="section-heading"><h2>{item.allocation.people} people projected</h2><Status status={item.planStatus} /></div>
         <p className="hint">Plan {shortId(item.planId)} · {item.allocation.wheelchairUsers} wheelchair users</p>
         <p className="hint my-2">{item.allocation.reservedBeds} resource-backed · {item.allocation.pendingBeds} pending</p>
         {canAccept(item) && item.allocation.shelterId === query.data?.shelter?.id
@@ -170,7 +172,7 @@ export function AllocationsPage() {
           : item.allocation.acceptedAt && <span className="badge success"><CheckCircle2 size={14} aria-hidden />Accepted</span>}
       </Card>)}
     </div>
-    {selected && <ConfirmDialog title="Accept this allocation?" detail={'Confirm your shelter can participate in the allocation for ' + selected.allocation.people + ' people.'}
+    {selected && <ConfirmDialog title="Accept this allocation?" detail={'Reserve beds and protect available blankets for ' + selected.allocation.people + ' people.'}
       confirmLabel="Confirm allocation acceptance" busy={action.busy} error={action.error}
       close={() => { setSelected(null); query.reload() }}
       confirm={() => void action.run(async () => { await api.acceptAllocation(selected.allocation.allocationId); setSelected(null); setSaved(true); query.reload() })} />}
@@ -192,7 +194,7 @@ export function TransfersPage() {
   const action = useAction()
   const shelter = query.data?.shelter
   return <>
-    <Heading title="Resource transfers" subtitle="Track incoming and outgoing blankets from proposal through delivery."
+    <Heading title="Resource transfers" subtitle="Both transfer approvals and transport confirmation allow dispatch, even while accommodation approvals are outstanding."
       action={<Button variant="secondary" onClick={query.reload} disabled={query.loading}><RefreshCw size={16} aria-hidden />Refresh</Button>} />
     <div className="flow"><Problem error={query.error} retry={query.reload} />{query.loading && <Loading />}
       {saved && <Notice tone="success">Transfer updated.</Notice>}

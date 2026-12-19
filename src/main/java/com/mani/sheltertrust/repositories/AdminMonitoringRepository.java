@@ -16,7 +16,7 @@ import java.util.UUID;
 @Repository
 public class AdminMonitoringRepository {
     private static final int PAGE_SIZE = 25;
-    private static final String COMMITTED = "p.status in ('APPROVED', 'CONFIRMED')";
+    private static final String COMMITTED = "p.status in ('APPROVED', 'CONFIRMED') or (p.capacity_protected and a.approved_at is not null)";
     private static final String ACTIVE_TRANSFERS = """
             t.status in ('PROPOSED', 'INITIATED', 'IN_TRANSIT') and p.status in ('PROPOSED', 'APPROVED')
             """;
@@ -29,7 +29,8 @@ public class AdminMonitoringRepository {
     private static final String SHELTERS = """
             select s.id, s.name, s.location, s.latitude, s.longitude, s.has_water, s.has_toilets,
                 s.wheelchair_accessible, s.coordinator_id, u.display_name as coordinator_name, s.updated_at,
-                i.beds, i.blankets, i.reserved_beds, i.pending_beds, i.outgoing_held, i.updated_at as inventory_updated_at
+                i.beds, i.blankets, i.reserved_beds, i.pending_beds, i.outgoing_held,
+                i.protected_beds, i.protected_blankets, i.protected_surplus, i.updated_at as inventory_updated_at
             from shelter s join app_user u on u.id = s.coordinator_id
             left join shelter_inventory i on i.shelter_id = s.id
             """;

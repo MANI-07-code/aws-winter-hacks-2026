@@ -56,7 +56,8 @@ export interface Shelter extends Located {
 }
 export interface InventoryInput { beds: number; blankets: number }
 export interface Inventory extends InventoryInput {
-  shelterId: string; reservedBeds: number; pendingBeds: number; outgoingHeld: number; availableBeds: number
+  shelterId: string; reservedBeds: number; pendingBeds: number; outgoingHeld: number
+  protectedBeds: number; protectedBlankets: number; protectedSurplus: number; availableBeds: number
   availableBlankets: number; usableCapacity: number; transferableBlankets: number; updatedAt: string
 }
 export interface Allocation {
@@ -83,7 +84,7 @@ export interface Transfer {
 export type TransferAction = 'accept-incoming' | 'accept-outgoing' | 'dispatch' | 'deliver'
 export interface PlanDetails {
   projection: Projection
-  workflow: { planId: string; status: PlanStatus; confirmedAt: string | null; allocations: Commitment[]
+  workflow: { capacityProtected: boolean; planId: string; status: PlanStatus; confirmedAt: string | null; allocations: Commitment[]
     transfers: Transfer[]; pendingApprovals: { kind: 'ALLOCATION' | 'INCOMING_TRANSFER' | 'OUTGOING_TRANSFER'; itemId: string; shelterId: string }[] }
   physicallyBackedAccommodation: number; pendingAccommodation: number
   currentTotalPeople: number; currentWheelchairUsers: number; proposalDemandEstimated: boolean; routingInputsCurrent: boolean

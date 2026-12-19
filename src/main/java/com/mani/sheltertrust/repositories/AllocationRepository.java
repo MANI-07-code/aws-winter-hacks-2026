@@ -33,7 +33,8 @@ public interface AllocationRepository extends JpaRepository<Allocation, UUID> {
 
     @Query("""
             select count(allocation) > 0 from Allocation allocation
-            where allocation.shelter.id = :shelterId and allocation.plan.status in :statuses
+            where allocation.shelter.id = :shelterId and (allocation.plan.status in :statuses
+                    or (allocation.plan.capacityProtected = true and allocation.plan.status = com.mani.sheltertrust.enums.PlanStatus.PROPOSED))
                 and allocation.wheelchairUsers >= :minimumWheelchairUsers
             """)
     boolean hasCommittedAllocations(@Param("shelterId") UUID shelterId,

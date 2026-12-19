@@ -57,7 +57,9 @@ export function PlanContent({ detail, transient }: { detail: PlanDetails; transi
         <p className="hint">{status === 'CONFIRMED'
           ? 'All commitments in this plan are resource-backed. Shelter arrivals are not tracked.'
           : status === 'APPROVED' ? 'Pending places become resource-backed when the receiving shelter confirms delivery.'
-            : status === 'SUPERSEDED' ? 'This historical proposal has been replaced.' : 'The projection is awaiting approval. Resource commitments are recorded after approval.'}</p>
+            : status === 'SUPERSEDED' ? 'This historical proposal has been replaced.' : workflow.capacityProtected
+              ? 'Capacity is protected. Only approved placements count toward accommodation. Transfers can proceed independently.'
+              : 'Accommodation and transfer approvals are independent. The first commitment protects capacity for this plan.'}</p>
         {workflow.confirmedAt && <p className="hint mt-2">Confirmed {dateLabel(workflow.confirmedAt)}</p>}
         {workflow.pendingApprovals.length > 0 && <div className="mt-4">
           <h3>Awaiting approval</h3><ul className="hint mt-2 list-disc pl-5">{workflow.pendingApprovals.map(entry =>
@@ -73,7 +75,7 @@ export function PlanContent({ detail, transient }: { detail: PlanDetails; transi
     <Card><div className="section-heading"><h2>Per-shelter allocation</h2>
       <span className="badge neutral">{projection.distanceSource === 'SIMULATED' ? 'Simulated distances' : 'AWS road distances'}</span></div>
       {!projection.allocations.length ? <Empty title="No allocations recommended" detail="The current request and shelter availability did not produce an allocation." />
-        : <div className="table-wrap allocation-table"><table role="table"><thead role="rowgroup"><tr role="row"><th scope="col">Shelter</th><th scope="col">People</th><th scope="col">Wheelchair users</th><th scope="col">Distance</th><th scope="col">Resource-backed</th><th scope="col">Pending</th></tr></thead>
+        : <div className="table-wrap allocation-table"><table role="table"><thead role="rowgroup"><tr role="row"><th scope="col">Shelter</th><th scope="col">People</th><th scope="col">Wheelchair users</th><th scope="col">Distance</th><th scope="col">Approval</th><th scope="col">Resource-backed</th><th scope="col">Pending</th></tr></thead>
           <tbody role="rowgroup">{projection.allocations.map(row => {
             const actual = workflow.allocations.find(item => item.shelterId === row.shelterId)
             const route = transient?.allocations.find(item => item.shelterId === row.shelterId)?.distanceKm ?? row.distanceKm
@@ -81,7 +83,7 @@ export function PlanContent({ detail, transient }: { detail: PlanDetails; transi
               <td role="cell" className="font-semibold">{row.shelterName}</td>
               {([
                 ['People', row.people], ['Wheelchair users', row.wheelchairUsers], ['Distance', distanceLabel(route)],
-                ['Resource-backed', actual?.reservedBeds ?? '—'], ['Pending', actual?.pendingBeds ?? '—'],
+                ['Approval', actual?.acceptedAt ? 'Accepted' : 'Awaiting approval'], ['Resource-backed', actual?.reservedBeds ?? '—'], ['Pending', actual?.pendingBeds ?? '—'],
               ] as const).map(([label, value]) => <td role="cell" key={label}>
                 <span aria-hidden className="mobile-cell-label">{label}</span><span>{value}</span>
               </td>)}

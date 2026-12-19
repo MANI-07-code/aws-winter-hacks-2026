@@ -745,9 +745,11 @@ class ShelterTrustHttpTests {
         expect(post(REQUESTS, token, demand(6, 0, 0)), 201);
     }
 
-    @Test
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
     @Timeout(40)
-    void originalDemonstrationRunsFromLoginThroughFinalReceiptOverHttp() throws Exception {
+    void originalDemonstrationRunsFromLoginThroughFinalReceiptOverHttp(boolean transferFirst) throws Exception {
+        String admin = login(createUser(Role.ADMIN, true));
         Site a = register("Shelter A", 15, 5, false, true);
         Site b = register("Shelter B", 10, 30, true, true);
         Site c = register("Shelter C", 12, 12, true, false);
@@ -791,31 +793,51 @@ class ShelterTrustHttpTests {
         String transfer = "/api/resource-transfers/" + route.path("transferId").asText();
         assertError(expect(post(transfer + "/dispatch", b.token, null), 409), "BUSINESS_CONFLICT", transfer + "/dispatch");
         expect(post(acceptPath(aAllocation), c.token, null), 403);
-        expect(post(acceptPath(aAllocation), a.token, null), 200);
-        expect(post(acceptPath(bAllocation), b.token, null), 200);
+        if (!transferFirst) {
+            expect(post(acceptPath(aAllocation), a.token, null), 200);
+            var partial = expect(get("/api/admin/records/accommodations/" +
+                    aAllocation.path("allocation").path("allocationId").asText(), admin), 200).body;
+            assertThat(partial.path("backedBeds").asInt()).isEqualTo(5);
+            assertThat(partial.path("pendingBeds").asInt()).isEqualTo(10);
+            expect(post(acceptPath(bAllocation), b.token, null), 200);
+        }
         expect(post(transfer + "/accept-incoming", b.token, null), 403);
         expect(post(transfer + "/accept-incoming", a.token, null), 200);
         expect(post(transfer + "/accept-outgoing", b.token, Map.of("transportationAvailable", false)), 409);
         assertThat(expect(get("/api/allocation-plans/" + plan, token), 200).body
-                .path("workflow").path("pendingApprovals").size()).isEqualTo(1);
+                .path("workflow").path("pendingApprovals").size()).isEqualTo(transferFirst ? 3 : 1);
         JsonNode approved = expect(post(transfer + "/accept-outgoing", b.token,
                 Map.of("transportationAvailable", true)), 200).body;
-        assertThat(approved.path("planStatus").asText()).isEqualTo("APPROVED");
+        assertThat(approved.path("planStatus").asText()).isEqualTo(transferFirst ? "PROPOSED" : "APPROVED");
         assertThat(approved.path("transfer").path("status").asText()).isEqualTo("INITIATED");
-        assertStock(a, 5, 5, 10, 0);
-        assertStock(b, 30, 10, 0, 10);
+        assertStock(a, 5, transferFirst ? 0 : 5, transferFirst ? 0 : 10, 0);
+        assertStock(b, 30, transferFirst ? 0 : 10, 0, 10);
+        var dashboard = expect(get("/api/admin/dashboard", admin), 200).body;
+        assertThat(dashboard.path("activeTransfers").asInt()).isOne();
+        assertThat(dashboard.path("reservedBeds").asInt()).isEqualTo(transferFirst ? 0 : 15);
+        assertThat(dashboard.path("pendingBeds").asInt()).isEqualTo(transferFirst ? 0 : 10);
         JsonNode beforeDelivery = expect(get("/api/allocation-plans/" + plan, token), 200).body;
-        assertThat(beforeDelivery.path("physicallyBackedAccommodation").asInt()).isEqualTo(15);
-        assertThat(beforeDelivery.path("pendingAccommodation").asInt()).isEqualTo(10);
+        assertThat(beforeDelivery.path("physicallyBackedAccommodation").asInt()).isEqualTo(transferFirst ? 0 : 15);
+        assertThat(beforeDelivery.path("pendingAccommodation").asInt()).isEqualTo(transferFirst ? 0 : 10);
 
         expect(post(transfer + "/deliver", a.token, null), 409);
         expect(post(transfer + "/dispatch", a.token, null), 403);
         expect(post(transfer + "/dispatch", b.token, null), 200);
         expect(post(transfer + "/dispatch", b.token, null), 200);
-        assertStock(b, 20, 10, 0, 0);
+        assertStock(b, 20, transferFirst ? 0 : 10, 0, 0);
         expect(post(transfer + "/deliver", b.token, null), 403);
         expect(post(transfer + "/deliver", a.token, null), 200);
         expect(post(transfer + "/deliver", a.token, null), 200);
+        var received = expect(get("/api/admin/dashboard", admin), 200).body;
+        assertThat(received.path("activeTransfers").asInt()).isZero();
+        assertThat(received.path("completedTransfers").asInt()).isOne();
+        if (transferFirst) {
+            assertStock(a, 15, 0, 0, 0);
+            assertThat(received.path("reservedBeds").asInt()).isZero();
+            expect(post(acceptPath(aAllocation), a.token, null), 200);
+            expect(post(acceptPath(bAllocation), b.token, null), 200);
+            expect(post(acceptPath(bAllocation), b.token, null), 200);
+        }
         assertStock(a, 15, 15, 0, 0);
         assertStock(b, 20, 10, 0, 0);
         assertStock(c, 12, 0, 0, 0);
@@ -831,7 +853,7 @@ class ShelterTrustHttpTests {
         assertThat(history.get(0)).isEqualTo(details.body);
         assertNoCredentials(details, worker.password);
         assertThat(approved.has("allocations")).isFalse();
-        assertDemoNotifications(a, b, worker.id, UUID.fromString(plan), UUID.fromString(route.path("transferId").asText()));
+        assertDemoNotifications(a, b, worker.id, UUID.fromString(plan), UUID.fromString(route.path("transferId").asText()), transferFirst);
 
         jdbc.update("update assistance_request set total_people = 24 where id = ?", UUID.fromString(request));
         JsonNode corrected = expect(get("/api/allocation-plans/" + plan, token), 200).body;
@@ -843,16 +865,16 @@ class ShelterTrustHttpTests {
         assertThat(corrected.path("projection").path("accommodationCoveragePercent").asDouble()).isEqualTo(100);
     }
 
-    private void assertDemoNotifications(Site a, Site b, UUID worker, UUID plan, UUID transfer) {
+    private void assertDemoNotifications(Site a, Site b, UUID worker, UUID plan, UUID transfer, boolean transferFirst) {
         Set<UUID> references = Set.of(plan, transfer);
-        verify(notifications, timeout(5000).times(7)).send(argThat(message -> concerns(message, references)));
+        verify(notifications, timeout(5000).times(transferFirst ? 6 : 7)).send(argThat(message -> concerns(message, references)));
         var deliveries = mockingDetails(notifications).getInvocations().stream()
                 .filter(invocation -> invocation.getMethod().getName().equals("send"))
                 .map(invocation -> (NotificationMessage) invocation.getArgument(0))
                 .filter(message -> concerns(message, references)).toList();
         UUID recipient = coordinatorId(a);
         UUID donor = coordinatorId(b);
-        assertThat(deliveries).hasSize(7).extracting(NotificationMessage::recipientId).containsOnly(recipient, donor, worker);
+        assertThat(deliveries).hasSize(transferFirst ? 6 : 7).extracting(NotificationMessage::recipientId).containsOnly(recipient, donor, worker);
         for (UUID coordinator : List.of(recipient, donor)) {
             assertThat(deliveries.stream().filter(message -> message.recipientId().equals(coordinator))
                     .flatMap(message -> message.events().stream()).map(NotificationMessage.Item::type).toList())
@@ -866,7 +888,7 @@ class ShelterTrustHttpTests {
                 .flatMap(message -> message.events().stream()).map(NotificationMessage.Item::type).toList())
                 .containsExactlyInAnyOrder(NotificationEventType.ALLOCATION_PLAN_APPROVED, NotificationEventType.ACCOMMODATION_CONFIRMED);
         assertThat(deliveries).allSatisfy(message -> assertThat(message.body()).doesNotContain("Railway Station", "@"));
-        assertThat(deliveries.stream().filter(message -> message.events().size() == 2)).hasSize(2);
+        assertThat(deliveries.stream().filter(message -> message.events().size() == 2)).hasSize(transferFirst ? 3 : 2);
         assertThat(deliveries.stream().filter(message -> message.events().stream()
                 .anyMatch(event -> event.type() == NotificationEventType.ACCOMMODATION_CONFIRMED)))
                 .singleElement().satisfies(message -> assertThat(message.body()).contains("25 people"));

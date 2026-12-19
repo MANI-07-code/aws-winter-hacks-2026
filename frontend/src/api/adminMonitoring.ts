@@ -15,6 +15,7 @@ export interface ShelterRecord {
   id: string; name: string; location: string; latitude: number | null; longitude: number | null; hasWater: boolean
   hasToilets: boolean; wheelchairAccessible: boolean; coordinatorId: string; coordinatorName: string; updatedAt: string
   beds: number | null; blankets: number | null; reservedBeds: number | null; pendingBeds: number | null
+  protectedBeds: number | null; protectedBlankets: number | null; protectedSurplus: number | null
   outgoingHeld: number | null; inventoryUpdatedAt: string | null
 }
 export interface RequestRecord {
