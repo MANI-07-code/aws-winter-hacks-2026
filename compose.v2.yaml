@@ -1,0 +1,5 @@
+services:
+  backend:
+    image: sheltertrust/backend:v2.0.0
+  frontend:
+    image: sheltertrust/frontend:v2.0.0
