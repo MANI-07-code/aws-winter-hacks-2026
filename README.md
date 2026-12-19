@@ -17,6 +17,8 @@ The Spring Boot backend includes authenticated REST APIs and the allocation, app
 
 The React application is in [frontend/](frontend/README.md), with local setup, verification commands, and the demo walkthrough.
 
+Run the complete local stack with mock AWS providers using the [Docker deployment guide](docs/deployment.md).
+
 ## Database write rules
 
 Limit write access to the backend application and authorized database operators. The service layer checks coordinator ownership and outreach worker roles.

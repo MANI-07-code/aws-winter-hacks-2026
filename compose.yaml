@@ -1,0 +1,64 @@
+# Use this file alone for external PostgreSQL. Default Compose also loads
+# compose.override.yaml, which adds local PostgreSQL and its readiness gate.
+services:
+  frontend:
+    build: ./frontend
+    ports:
+      - "${FRONTEND_BIND_ADDRESS:-127.0.0.1}:${FRONTEND_PORT:-8081}:8080"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  backend:
+    build: .
+    environment:
+      DB_URL: "${DB_URL:-jdbc:postgresql://db:5432/sheltertrust}"
+      DB_USERNAME: "${DB_USERNAME:-sheltertrust}"
+      DB_PASSWORD: "${DB_PASSWORD:?Set DB_PASSWORD in the Compose environment file}"
+      JWT_SIGNING_SECRET: "${JWT_SIGNING_SECRET:?Set JWT_SIGNING_SECRET in the Compose environment file}"
+      JWT_ISSUER: "${JWT_ISSUER:-sheltertrust}"
+      JWT_TTL_SECONDS: "${JWT_TTL_SECONDS:-900}"
+      FRONTEND_ALLOWED_ORIGINS: "${FRONTEND_ALLOWED_ORIGINS:-http://localhost:8081,http://127.0.0.1:8081}"
+      SPRING_PROFILES_ACTIVE: "${SPRING_PROFILES_ACTIVE:-default}"
+      DEMO_SEED_ENABLED: "false"
+      SWAGGER_ENABLED: "${SWAGGER_ENABLED:-false}"
+      LOGIN_ACCOUNT_LIMIT:
+      LOGIN_SOURCE_LIMIT:
+      LOGIN_WINDOW_SECONDS:
+      ALLOCATION_MAX_GRAPH_ELEMENTS:
+      AI_PROVIDER: "${AI_PROVIDER:-mock}"
+      LOCATION_PROVIDER: "${LOCATION_PROVIDER:-simulated}"
+      NOTIFICATION_PROVIDER: "${NOTIFICATION_PROVIDER:-mock}"
+      AWS_REGION: "${AWS_REGION:-}"
+      BEDROCK_REGION: "${BEDROCK_REGION:-${AWS_REGION:-}}"
+      BEDROCK_MODEL_ID: "${BEDROCK_MODEL_ID:-}"
+      BEDROCK_STRUCTURED_OUTPUT:
+      BEDROCK_CALL_TIMEOUT_MS:
+      BEDROCK_ATTEMPT_TIMEOUT_MS:
+      AI_REQUESTS_PER_USER:
+      AI_REQUESTS_PER_INSTANCE:
+      AI_CONCURRENT_REQUESTS:
+      LOCATION_CALL_TIMEOUT_MS:
+      LOCATION_ATTEMPT_TIMEOUT_MS:
+      LOCATION_MAX_PLAN_PAIRS:
+      LOCATION_MAX_PLAN_REQUESTS:
+      LOCATION_PLAN_TIMEOUT_MS:
+      LOCATION_MAX_UNITS_PER_MINUTE:
+      LOCATION_MAX_CONCURRENT_CALLS:
+      SNS_REGION: "${SNS_REGION:-${AWS_REGION:-}}"
+      SNS_TOPIC_MAPPINGS: "${SNS_TOPIC_MAPPINGS:-}"
+    healthcheck:
+      # This existing protected route reliably returns 401 before any role lookup.
+      test: ["CMD-SHELL", "wget -S -O /dev/null http://127.0.0.1:8080/api/auth/me 2>&1 | grep -q 'HTTP/1.1 401'"]
+      interval: 10s
+      timeout: 4s
+      retries: 8
+      start_period: 40s
+    mem_limit: 1g
+    restart: unless-stopped
