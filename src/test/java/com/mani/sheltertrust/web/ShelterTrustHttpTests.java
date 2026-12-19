@@ -10,6 +10,7 @@ import com.mani.sheltertrust.exception.DuplicateResourceException;
 import com.mani.sheltertrust.repositories.AppUsersRepository;
 import com.mani.sheltertrust.service.AppUsersService;
 import com.mani.sheltertrust.service.AllocationPlanService;
+import com.mani.sheltertrust.service.ResourceTransferService;
 import com.mani.sheltertrust.notification.NotificationMessage;
 import com.mani.sheltertrust.notification.NotificationProvider;
 import com.mani.sheltertrust.notification.NotificationEventType;
@@ -58,6 +59,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.verify;
@@ -85,6 +87,7 @@ class ShelterTrustHttpTests {
     @MockitoSpyBean private AppUsersRepository appUsers;
     @MockitoSpyBean private NotificationProvider notifications;
     @Autowired private AllocationPlanService planService;
+    @Autowired private ResourceTransferService transferService;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private ObjectMapper json;
     @Autowired private PlatformTransactionManager transactions;
@@ -753,8 +756,19 @@ class ShelterTrustHttpTests {
         Site a = register("Shelter A", 15, 5, false, true);
         Site b = register("Shelter B", 10, 30, true, true);
         Site c = register("Shelter C", 12, 12, true, false);
-        User worker = createUser(Role.OUTREACH_WORKER, true);
+        String email = UUID.randomUUID() + "@example.test";
+        String initial = UUID.randomUUID().toString();
+        String renewed = UUID.randomUUID().toString();
+        UUID workerId = UUID.fromString(expect(post("/api/admin/users", admin,
+                registration(email, initial, Role.OUTREACH_WORKER)), 201).body.path("id").asText());
+        fixtureUsers.add(workerId);
+        String initialToken = login(new User(workerId, email, initial));
+        expect(post(AUTH + "/password", initialToken, passwordChange(initial, renewed)), 204);
+        User worker = new User(workerId, email, renewed);
         String token = login(worker);
+        // The mock provider models an unmapped new account alongside existing mapped roles.
+        doReturn(NotificationProvider.Outcome.UNMAPPED).when(notifications)
+                .send(argThat(message -> message != null && message.recipientId().equals(workerId)));
         var eligible = expect(get(SHELTERS, token), 200).body;
         assertThat(eligible.size()).isEqualTo(2);
         assertThat(eligible.toString()).doesNotContain("Shelter C", "coordinatorId");
@@ -826,12 +840,35 @@ class ShelterTrustHttpTests {
         expect(post(transfer + "/dispatch", b.token, null), 200);
         assertStock(b, 20, transferFirst ? 0 : 10, 0, 0);
         expect(post(transfer + "/deliver", b.token, null), 403);
+        UUID routeId = UUID.fromString(route.path("transferId").asText());
+        UUID planId = UUID.fromString(plan);
+        if (transferFirst) {
+            UUID recipient = coordinatorId(a);
+            new TransactionTemplate(transactions).executeWithoutResult(status -> {
+                transferService.deliver(planId, routeId, recipient);
+                verify(notifications, after(150).never()).send(argThat(message ->
+                        includesEvent(message, NotificationEventType.RESOURCE_TRANSFER_DELIVERED, routeId)));
+                status.setRollbackOnly();
+            });
+            verify(notifications, after(200).never()).send(argThat(message ->
+                    includesEvent(message, NotificationEventType.RESOURCE_TRANSFER_DELIVERED, routeId)));
+            assertStock(a, 5, 0, 0, 0);
+        } else {
+            verify(notifications, timeout(5000).times(1)).send(argThat(message ->
+                    includesEvent(message, NotificationEventType.ALLOCATION_PLAN_APPROVED, planId)));
+            verify(notifications, after(150).never()).send(argThat(message ->
+                    includesEvent(message, NotificationEventType.ACCOMMODATION_CONFIRMED, planId)));
+        }
         expect(post(transfer + "/deliver", a.token, null), 200);
         expect(post(transfer + "/deliver", a.token, null), 200);
         var received = expect(get("/api/admin/dashboard", admin), 200).body;
         assertThat(received.path("activeTransfers").asInt()).isZero();
         assertThat(received.path("completedTransfers").asInt()).isOne();
         if (transferFirst) {
+            verify(notifications, timeout(5000).times(2)).send(argThat(message ->
+                    includesEvent(message, NotificationEventType.RESOURCE_TRANSFER_DELIVERED, routeId)));
+            verify(notifications, after(150).never()).send(argThat(message ->
+                    includesEvent(message, NotificationEventType.ACCOMMODATION_CONFIRMED, planId)));
             assertStock(a, 15, 0, 0, 0);
             assertThat(received.path("reservedBeds").asInt()).isZero();
             expect(post(acceptPath(aAllocation), a.token, null), 200);
@@ -941,6 +978,11 @@ class ShelterTrustHttpTests {
         });
         verify(notifications, after(300).never()).send(argThat(message -> concerns(message, Set.of(rolledBackPlan))));
         assertThat(expect(get(REQUESTS + "/" + request + "/plans", token), 200).body.isEmpty()).isTrue();
+    }
+
+    private static boolean includesEvent(NotificationMessage message, NotificationEventType type, UUID reference) {
+        return message != null && message.events().stream()
+                .anyMatch(item -> item.type() == type && item.reference().equals(reference));
     }
 
     private static boolean concerns(NotificationMessage message, Set<UUID> references) {

@@ -17,7 +17,7 @@ Set up the existing local demo using [the API guide](api.md#demo). Set `NOTIFICA
 
 Run the 25-person demo. The application log records `notification event=...`, the plan or transfer reference, the recipient role, and `outcome=SIMULATED`. The generated plan and proposal are grouped into one delivery per coordinator. The approval goes to the outreach worker, dispatch goes to the recipient, and the delivery goes to both coordinators. Final accommodation confirmation goes to the worker. Repeating an already applied dispatch or receipt produces no additional notification. Mock mode sends no email. The automated suite uses mock mode and a mocked SNS SDK client.
 
-## Configure SNS after AWS access is restored
+## Manually onboard a ShelterTrust account
 
 | Setting | Purpose |
 | --- | --- |
@@ -25,14 +25,14 @@ Run the 25-person demo. The application log records `notification event=...`, th
 | `SNS_REGION` | Region containing the SNS topics. Falls back to `AWS_REGION` if unset. |
 | `SNS_TOPIC_MAPPINGS` | Comma-separated `<account UUID>=<SNS topic ARN>` pairs. Required in SNS mode. Each UUID and each topic must be unique. |
 
-Use the SDK default credentials provider chain with an authorized development profile or workload role. Supply mappings through the backend environment, outside source control. Configure a **private Standard topic per ShelterTrust account**. Retrieve each account UUID from its authenticated `GET /api/auth/me` response. Recheck the mapping when accounts are reprovisioned. Recipients come from the database’s request owner and shelter coordinator relationships. An unmapped account is skipped, and client requests cannot supply destinations.
+Use the EC2 instance profile for backend publishing and the authorized operator's own AWS identity for topic and subscription changes. Keep account-to-topic mappings in the private backend environment file. Individual accounts can register, sign in and use all workflows without a mapping. Their notifications are skipped with `UNMAPPED`. An SNS deployment still requires a valid mapping configuration with at least one entry.
 
-In the SNS console for the configured region:
-
-1. Under **Topics**, choose **Create topic** and select **Standard**. Create one topic for each participating test account.
-2. Open that topic and choose **Create subscription**. Select **Email** and enter the authorized recipient’s address.
-3. Have the recipient open the SNS confirmation email and choose **Confirm subscription**. Check that the subscription is confirmed.
-4. Verify that each topic contains only that account’s authorized email subscription. ShelterTrust validates the mapping syntax and uniqueness locally. The deployment operator verifies the actual topic policy and subscriber list. The application does not list subscriptions or provision AWS resources.
+1. In the SNS console for `SNS_REGION`, create a private **Standard** topic with a non-identifying name. Use one topic per ShelterTrust account.
+2. Create an **Email** subscription for the account's authorized recipient. Have the recipient confirm the subscription and verify that the topic has only the intended confirmed subscription.
+3. Obtain the account UUID from the Admin registration response, the protected Admin user list or the user's authenticated `GET /api/auth/me` response. Verify the account email and role against the intended subscriber before using the UUID. Use HTTPS or the approved private tunnel and keep Bearer tokens out of the mapping file, logs and shared messages.
+4. Add `<account UUID>=<exact topic ARN>` to the comma-separated `SNS_TOPIC_MAPPINGS` value without removing other authorized mappings. The backend rejects duplicate UUIDs, reused topic ARNs and topics outside the configured region.
+5. Update the EC2 instance role's `sns:Publish` resources with the exact ARN. Keep topic and subscription management permissions on the operator identity.
+6. Recreate the backend container so it receives the updated environment. Run the smoke checks below and verify the recipient's actual email.
 
 [Create a topic](https://docs.aws.amazon.com/sns/latest/dg/sns-create-topic.html) · [SNS email confirmation](https://docs.aws.amazon.com/sns/latest/dg/sns-email-notifications.html)
 
@@ -51,9 +51,30 @@ Give the application identity `sns:Publish` on the exact mapped topic ARNs. Repl
 }
 ```
 
+For the existing private EC2 Compose deployment, update the protected environment file and use the same project and overlay as the running deployment. The command below recreates the backend without rebuilding its image.
+
+~~~bash
+compose=(docker compose --env-file .env.private-demo -p sheltertrust-private \
+  -f compose.yaml -f compose.private-demo.yaml)
+"${compose[@]}" config --quiet
+"${compose[@]}" up -d --no-build --no-deps --force-recreate --wait --wait-timeout 180 backend
+"${compose[@]}" ps backend
+"${compose[@]}" logs --since 10m backend
+~~~
+
+## Reuse demo topics after an authorized database reset
+
+Keep the existing Standard topics and confirmed subscriptions if the same people are still authorized recipients. After separately reprovisioning the demo accounts, use the new UUIDs from the operator provisioning output or authenticated account lookup. Match each account by verified email and role to its confirmed topic. Replace the old UUID keys in `SNS_TOPIC_MAPPINGS`. Do not keep both keys against the same ARN. Existing IAM publish grants remain valid when the topic ARNs are unchanged. If a recipient changed, verify or replace the subscription before reusing the ARN. Recreate the backend and verify both workflow orders before handing over the demo.
+
 ## Opt-in live smoke test
 
-After account access is restored, use a dedicated local demo database and the confirmed topics for the outreach worker and both coordinators. Set the variables above and start the backend. Run the linked demo with synthetic data. Confirm that the topic isolation matches the event table, that committed workflow responses still succeed, and that email arrives for the intended recipients. Check the log for `PUBLISHED` or `UNMAPPED`. A publish acknowledgement indicates SNS accepted the message, while email receipt must be verified in the mailbox. Live SNS calls and email delivery have not been verified.
+Use synthetic data on an isolated demo database with approved, confirmed topics. Start each workflow order with a fresh request and sufficient stock.
+
+- **Accommodation first.** Approve both placements, then approve the transfer. The worker gets plan approval when the plan reaches `APPROVED`. Dispatch notifies the recipient. Delivery notifies both coordinators and the worker gets confirmation once the plan reaches `CONFIRMED`.
+- **Transfer first.** Approve, dispatch and deliver the transfer before approving placements. Dispatch and delivery still notify the appropriate coordinators. The worker gets both plan approval and accommodation confirmation when the final placement approval confirms the fully backed plan.
+- Repeat the approvals, dispatch and delivery. Check that the application generated no additional events. Verify a newly registered, unmapped account can still complete its workflow and only its own notifications are skipped.
+
+Check the application log for `PUBLISHED` or `UNMAPPED` and verify receipt in the intended mailboxes. A publish acknowledgement indicates SNS accepted the message. Mailbox receipt is a separate check.
 
 ## Failure and delivery limits
 
