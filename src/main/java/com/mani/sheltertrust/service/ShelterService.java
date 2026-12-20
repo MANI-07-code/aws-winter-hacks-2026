@@ -118,9 +118,12 @@ public class ShelterService {
     public @Valid ShelterResponse updateShelter(@NotNull UUID shelterId, @NotNull UUID coordinatorId,
                                                 @NotNull @Valid ShelterRequest request) {
         Shelter shelter = findOwnedShelterForUpdate(shelterId, coordinatorId);
-        if ((!request.hasWater() || !request.hasToilets())
-                && (allocations.hasCommittedAllocations(shelterId, COMMITTED_PLANS, 0)
-                || transfers.hasExecutingTransfers(shelterId, EXECUTING_TRANSFERS))) {
+        // Donor-only shelters may already lack facilities. Protect existing ones during transfers.
+        boolean removesFacility = (shelter.getHasWater() && !request.hasWater())
+                || (shelter.getHasToilets() && !request.hasToilets());
+        if (((!request.hasWater() || !request.hasToilets())
+                && allocations.hasCommittedAllocations(shelterId, COMMITTED_PLANS, 0))
+                || (removesFacility && transfers.hasExecutingTransfers(shelterId, EXECUTING_TRANSFERS))) {
             throw new InvalidBusinessOperationException("Facilities are required for existing commitments");
         }
         if (!request.wheelchairAccessible() && allocations.hasCommittedAllocations(shelterId, COMMITTED_PLANS, 1)) {

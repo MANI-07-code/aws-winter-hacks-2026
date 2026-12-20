@@ -94,17 +94,19 @@ final class MinimumCostFlow {
     }
 
     // Per unit, compare in priority order without weighted scores or large multipliers.
-    record Cost(long otherPeople, long blanketsMoved, long personDistance, long transferDistance)
-            implements Comparable<Cost> {
-        static final Cost ZERO = new Cost(0, 0, 0, 0);
+    record Cost(long otherPeople, long blanketsMoved, long eligibleDonorBlankets, long personDistance,
+                long transferDistance) implements Comparable<Cost> {
+        static final Cost ZERO = new Cost(0, 0, 0, 0, 0);
 
         Cost add(Cost other) {
             return new Cost(otherPeople + other.otherPeople, blanketsMoved + other.blanketsMoved,
-                    personDistance + other.personDistance, transferDistance + other.transferDistance);
+                    eligibleDonorBlankets + other.eligibleDonorBlankets, personDistance + other.personDistance,
+                    transferDistance + other.transferDistance);
         }
 
         Cost negate() {
-            return new Cost(-otherPeople, -blanketsMoved, -personDistance, -transferDistance);
+            return new Cost(-otherPeople, -blanketsMoved, -eligibleDonorBlankets, -personDistance,
+                    -transferDistance);
         }
 
         @Override
@@ -116,6 +118,10 @@ final class MinimumCostFlow {
             int transfers = Long.compare(blanketsMoved, other.blanketsMoved);
             if (transfers != 0) {
                 return transfers;
+            }
+            int donorPreference = Long.compare(eligibleDonorBlankets, other.eligibleDonorBlankets);
+            if (donorPreference != 0) {
+                return donorPreference;
             }
             int placements = Long.compare(personDistance, other.personDistance);
             return placements != 0 ? placements : Long.compare(transferDistance, other.transferDistance);

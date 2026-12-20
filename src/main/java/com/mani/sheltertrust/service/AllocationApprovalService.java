@@ -187,19 +187,19 @@ public class AllocationApprovalService {
         for (var entry : locked.entrySet()) {
             UUID shelterId = entry.getKey();
             Shelter shelter = entry.getValue();
-            if (!shelter.getHasWater() || !shelter.getHasToilets()) {
-                throw new InvalidBusinessOperationException("Required facilities are unavailable at shelter " + shelterId);
-            }
             ShelterInventory capacity = stock.get(shelterId);
             long owed = outgoing.getOrDefault(shelterId, 0L);
             long expected = incoming.getOrDefault(shelterId, 0L);
+            Allocation allocation = byShelter.get(shelterId);
+            if ((allocation != null || expected > 0) && (!shelter.getHasWater() || !shelter.getHasToilets())) {
+                throw new InvalidBusinessOperationException("Required facilities are unavailable at shelter " + shelterId);
+            }
             if (owed > capacity.getTransferableBlankets()) {
                 throw new InvalidBusinessOperationException("Insufficient transferable blankets at shelter " + shelterId);
             }
             if (expected > 0) {
                 inventory.requireRoomForIncoming(shelterId, capacity.getBlankets(), expected);
             }
-            Allocation allocation = byShelter.get(shelterId);
             if (allocation != null) {
                 reserve(allocation, capacity, (int) owed, expected);
             }

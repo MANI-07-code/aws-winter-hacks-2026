@@ -49,7 +49,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE,
-        properties = "sheltertrust.allocation.max-graph-elements=36")
+        properties = "sheltertrust.allocation.max-graph-elements=43")
 @Import(AllocationPlanServiceTests.DemonstrationDistances.class)
 @Transactional
 class AllocationPlanServiceTests {
@@ -119,6 +119,44 @@ class AllocationPlanServiceTests {
         assertThat(jdbc.queryForObject("select count(*) from resource_transfer where plan_id in (?, ?)", Integer.class,
                 result.allocationPlanId(), regenerated.allocationPlanId())).isEqualTo(2);
         assertThat(inventoryRows()).isEqualTo(before);
+    }
+
+    @Test
+    void scenarioBFacilityIneligibleDonorSuppliesSurplusWithoutAccommodatingPeople() {
+        UUID worker = user(Role.OUTREACH_WORKER);
+        UUID request = request(worker, 25, 5, 2);
+        UUID a = stock("Shelter A", 15, 5, false, true);
+        UUID b = stock("Shelter B", 10, 10, true, true);
+        UUID c = stock("Shelter C", 12, 30, false, false);
+
+        AllocationPlanResponse result = service.generatePlan(request, worker);
+
+        assertThat(result.baselinePeople()).isEqualTo(15);
+        assertThat(result.projectedAccommodatedPeople()).isEqualTo(25);
+        assertThat(result.allocations()).extracting(ShelterAllocation::shelterId, ShelterAllocation::people,
+                        ShelterAllocation::wheelchairUsers)
+                .containsExactlyInAnyOrder(tuple(a, 15, 0), tuple(b, 10, 2));
+        assertThat(result.transfers()).containsExactly(
+                new ProposedTransfer(c, "Shelter C", a, "Shelter A", 10, TransferStatus.PROPOSED));
+    }
+
+    @Test
+    void scenarioCPrefersIneligibleDonorOverCloserEligibleDonor() {
+        UUID worker = user(Role.OUTREACH_WORKER);
+        UUID request = request(worker, 25, 5, 2);
+        UUID a = stock("Shelter A", 15, 5, false, true);
+        UUID b = stock("Shelter B", 10, 30, true, true);
+        UUID c = stock("Shelter C", 12, 30, false, false);
+
+        AllocationPlanResponse result = service.generatePlan(request, worker);
+
+        assertThat(result.baselinePeople()).isEqualTo(15);
+        assertThat(result.projectedAccommodatedPeople()).isEqualTo(25);
+        assertThat(result.allocations()).extracting(ShelterAllocation::shelterId, ShelterAllocation::people,
+                        ShelterAllocation::wheelchairUsers)
+                .containsExactlyInAnyOrder(tuple(a, 15, 0), tuple(b, 10, 2));
+        assertThat(result.transfers()).containsExactly(
+                new ProposedTransfer(c, "Shelter C", a, "Shelter A", 10, TransferStatus.PROPOSED));
     }
 
     @Test
@@ -207,7 +245,7 @@ class AllocationPlanServiceTests {
 
         assertThatThrownBy(() -> service.generatePlan(request, worker))
                 .isInstanceOf(InvalidBusinessOperationException.class)
-                .hasMessageContaining("limit of 36");
+                .hasMessageContaining("limit of 43");
         assertThat(countPlans(request)).isEqualTo(1);
         assertThat(statusOf(original)).isEqualTo(PlanStatus.PROPOSED.name());
         assertThat(inventoryRows()).isEqualTo(before);
@@ -343,8 +381,12 @@ class AllocationPlanServiceTests {
             Map<String, BigDecimal> requestDistances = Map.of("Shelter A", BigDecimal.valueOf(2),
                     "Shelter B", BigDecimal.valueOf(4), "Shelter C", BigDecimal.valueOf(6));
             DistanceProvider simulatedRoutes = new SimulatedDistanceProvider();
-            return (origin, destination) -> origin.equals(DEMO_ORIGIN) && requestDistances.containsKey(destination)
-                    ? requestDistances.get(destination) : simulatedRoutes.distanceKm(origin, destination);
+            return (origin, destination) -> {
+                if (destination.equals("Shelter A") && origin.equals("Shelter B")) return BigDecimal.ONE;
+                if (destination.equals("Shelter A") && origin.equals("Shelter C")) return BigDecimal.TEN;
+                return origin.equals(DEMO_ORIGIN) && requestDistances.containsKey(destination)
+                        ? requestDistances.get(destination) : simulatedRoutes.distanceKm(origin, destination);
+            };
         }
     }
 }

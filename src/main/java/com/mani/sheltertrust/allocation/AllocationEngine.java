@@ -59,19 +59,20 @@ public class AllocationEngine {
         }
 
         checkGraphSize(inventory);
-        List<ShelterSnapshot> eligible = inventory.stream().filter(ShelterSnapshot::eligible)
+        List<ShelterSnapshot> participating = inventory.stream().filter(ShelterSnapshot::participates)
                 .sorted(Comparator.comparing(ShelterSnapshot::id)).toList();
-        Map<Leg, BigDecimal> road = distances.distances(requiredLegs(origin, eligible));
-        List<Candidate> candidates = eligible.stream()
-                .map(stock -> new Candidate(stock, distance(road, new Leg(origin, stock.routingLocation()))))
-                .sorted(Comparator.comparing(Candidate::distanceKm).thenComparing(candidate -> candidate.stock().id()))
-                .toList();
-
         int otherPeople = totalPeople - wheelchairUsers;
-        int baseline = baseline(candidates, totalPeople, otherPeople);
-        if (candidates.isEmpty()) {
+        int baseline = baseline(participating, totalPeople, otherPeople);
+        if (participating.stream().noneMatch(ShelterSnapshot::canAccommodate)) {
             return new Result(baseline, List.of(), List.of());
         }
+
+        Map<Leg, BigDecimal> road = distances.distances(requiredLegs(origin, participating));
+        List<Candidate> candidates = participating.stream()
+                .map(stock -> new Candidate(stock,
+                        stock.canAccommodate() ? distance(road, new Leg(origin, stock.routingLocation())) : BigDecimal.ZERO))
+                .sorted(Comparator.comparing(Candidate::distanceKm).thenComparing(candidate -> candidate.stock().id()))
+                .toList();
 
         int shelters = candidates.size();
         int source = 3 * shelters;
@@ -88,28 +89,39 @@ public class AllocationEngine {
         for (int i = 0; i < shelters; i++) {
             Candidate candidate = candidates.get(i);
             ShelterSnapshot stock = candidate.stock();
+            if (stock.canDonate()) {
+                flow.connect(source, shelters + i, stock.transferableBlankets(), Cost.ZERO);
+            }
+            if (!stock.canAccommodate()) {
+                continue;
+            }
             flow.connect(source, i, stock.usableCapacity(), Cost.ZERO);
-            flow.connect(source, shelters + i, stock.transferableBlankets(), Cost.ZERO);
             flow.connect(2 * shelters + i, i, stock.blanketShortage(), Cost.ZERO);
 
             long cents = hundredths(candidate.distanceKm());
-            Edge general = flow.connect(i, other, otherPeople, new Cost(1, 0, cents, 0));
+            Edge general = flow.connect(i, other, otherPeople, new Cost(1, 0, 0, cents, 0));
             Edge accessible = flow.connect(i, wheelchair, stock.wheelchairAccessible() ? wheelchairUsers : 0,
-                    new Cost(0, 0, cents, 0));
+                    new Cost(0, 0, 0, cents, 0));
             placements.add(new PlacementEdges(candidate, general, accessible));
         }
 
         for (int i = 0; i < shelters; i++) {
             ShelterSnapshot donor = candidates.get(i).stock();
-            if (donor.transferableBlankets() == 0) {
+            if (!donor.canDonate()) {
                 continue;
             }
+            // Prefer surplus blankets from accommodation-ineligible shelters before eligible donors.
+            long donorPenalty = donor.canAccommodate() ? 1 : 0;
             for (int j = 0; j < shelters; j++) {
                 ShelterSnapshot recipient = candidates.get(j).stock();
+                if (!recipient.canAccommodate()) {
+                    continue;
+                }
                 int capacity = Math.min(donor.transferableBlankets(), recipient.blanketShortage());
                 if (i != j && capacity > 0) {
                     long cents = hundredths(distance(road, new Leg(donor.routingLocation(), recipient.routingLocation())));
-                    Edge edge = flow.connect(shelters + i, 2 * shelters + j, capacity, new Cost(0, 1, 0, cents));
+                    Edge edge = flow.connect(shelters + i, 2 * shelters + j, capacity,
+                            new Cost(0, 1, donorPenalty, 0, cents));
                     routes.add(new Route(donor.id(), recipient.id(), edge));
                 }
             }
@@ -128,17 +140,23 @@ public class AllocationEngine {
     }
 
     private void checkGraphSize(List<ShelterSnapshot> inventory) {
-        long shelters = 0;
+        long accommodating = 0;
+        long donorOnly = 0;
         long donors = 0;
         long recipients = 0;
         long selfRoutes = 0;
         for (ShelterSnapshot stock : inventory) {
-            if (!stock.eligible()) {
+            boolean accommodate = stock.canAccommodate();
+            boolean donor = stock.canDonate();
+            if (!accommodate && !donor) {
                 continue;
             }
-            shelters++;
-            boolean donor = stock.transferableBlankets() > 0;
-            boolean recipient = stock.blanketShortage() > 0;
+            if (accommodate) {
+                accommodating++;
+            } else {
+                donorOnly++;
+            }
+            boolean recipient = accommodate && stock.blanketShortage() > 0;
             if (donor) {
                 donors++;
             }
@@ -149,13 +167,14 @@ public class AllocationEngine {
                 selfRoutes++;
             }
         }
-        if (shelters == 0) {
+        if (accommodating == 0) {
             return;
         }
 
-        // Three nodes and five forward edges per shelter, plus four shared nodes and two demand edges.
-        long nodes = 3 * shelters + 4;
-        long forwardEdges = 5 * shelters + 2 + donors * recipients - selfRoutes;
+        // Three nodes per participating shelter (plus four shared nodes), up to five forward edges per
+        // accommodating shelter, one forward edge per donor-only shelter, and two demand edges.
+        long nodes = 3 * (accommodating + donorOnly) + 4;
+        long forwardEdges = 5 * accommodating + donorOnly + 2 + donors * recipients - selfRoutes;
         // Each forward edge has a reverse edge. Compare before doubling the edge count.
         if (nodes > maxGraphElements || forwardEdges > (maxGraphElements - nodes) / 2) {
             throw new InvalidBusinessOperationException(
@@ -164,11 +183,13 @@ public class AllocationEngine {
         }
     }
 
-    private static int baseline(List<Candidate> candidates, int totalPeople, int otherPeople) {
+    private static int baseline(List<ShelterSnapshot> participating, int totalPeople, int otherPeople) {
         long capacity = 0;
         long accessibleCapacity = 0;
-        for (Candidate candidate : candidates) {
-            ShelterSnapshot stock = candidate.stock();
+        for (ShelterSnapshot stock : participating) {
+            if (!stock.canAccommodate()) {
+                continue;
+            }
             capacity += stock.usableCapacity();
             if (stock.wheelchairAccessible()) {
                 accessibleCapacity += stock.usableCapacity();
@@ -178,12 +199,14 @@ public class AllocationEngine {
         return (int) Math.min(totalPeople, Math.min(capacity, accessibleCapacity + otherPeople));
     }
 
-    private static Set<Leg> requiredLegs(RoutingLocation origin, List<ShelterSnapshot> eligible) {
+    private static Set<Leg> requiredLegs(RoutingLocation origin, List<ShelterSnapshot> participating) {
         Set<Leg> legs = new LinkedHashSet<>();
-        eligible.forEach(stock -> legs.add(new Leg(origin, stock.routingLocation())));
-        List<ShelterSnapshot> recipients = eligible.stream().filter(stock -> stock.blanketShortage() > 0).toList();
-        for (ShelterSnapshot donor : eligible) {
-            if (donor.transferableBlankets() > 0) {
+        participating.stream().filter(ShelterSnapshot::canAccommodate)
+                .forEach(stock -> legs.add(new Leg(origin, stock.routingLocation())));
+        List<ShelterSnapshot> recipients = participating.stream()
+                .filter(stock -> stock.canAccommodate() && stock.blanketShortage() > 0).toList();
+        for (ShelterSnapshot donor : participating) {
+            if (donor.canDonate()) {
                 recipients.stream().filter(stock -> !donor.id().equals(stock.id()))
                         .forEach(stock -> legs.add(new Leg(donor.routingLocation(), stock.routingLocation())));
             }
@@ -217,8 +240,16 @@ public class AllocationEngine {
             return new RoutingLocation(location, point);
         }
 
-        boolean eligible() {
+        boolean canAccommodate() {
             return hasWater && hasToilets;
+        }
+
+        boolean canDonate() {
+            return transferableBlankets > 0;
+        }
+
+        boolean participates() {
+            return canAccommodate() || canDonate();
         }
 
         int blanketShortage() {

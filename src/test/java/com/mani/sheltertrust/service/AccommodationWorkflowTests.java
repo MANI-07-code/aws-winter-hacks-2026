@@ -953,12 +953,105 @@ class AccommodationWorkflowTests {
                 jdbc.update("delete from assistance_request where id = ?", proposal.request);
                 jdbc.update("delete from app_user where id = ?", proposal.worker);
             }
-            for (Site site : sites) {
-                jdbc.update("delete from shelter_inventory where shelter_id = ?", site.id);
-                jdbc.update("delete from shelter where id = ?", site.id);
-                jdbc.update("delete from app_user where id = ?", site.owner);
+        for (Site site : sites) {
+            jdbc.update("delete from shelter_inventory where shelter_id = ?", site.id);
+            jdbc.update("delete from shelter where id = ?", site.id);
+            jdbc.update("delete from app_user where id = ?", site.owner);
+        }
+    });
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void facilityIneligibleDonorCompletesTransferAndConfirmationThroughBothApprovalSequences(boolean allocationFirst) {
+        Site a = site("Shelter A", 15, 5, false, true);
+        Site b = site("Shelter B", 10, 10, true, true);
+        Site c = site("Shelter C", 12, 30, false, false);
+        Proposal proposal = propose(25, 5, 2);
+        try {
+            UUID transferId = view(proposal).transfers().getFirst().transferId();
+            if (allocationFirst) {
+                accept(proposal, a);
+                accept(proposal, b);
+                approvals.acceptIncomingTransfer(proposal.id(), transferId, a.owner);
+                approvals.acceptOutgoingTransfer(proposal.id(), transferId, c.owner, true);
+            } else {
+                approvals.acceptIncomingTransfer(proposal.id(), transferId, a.owner);
+                approvals.acceptOutgoingTransfer(proposal.id(), transferId, c.owner, true);
+                accept(proposal, a);
+                accept(proposal, b);
             }
-        });
+            assertThat(view(proposal).status()).isEqualTo(PlanStatus.APPROVED);
+            assertStock(c, 30, 0, 0, 10);
+
+            execution.dispatch(proposal.id(), transferId, c.owner);
+            execution.deliver(proposal.id(), transferId, a.owner);
+
+            assertThat(view(proposal).status()).isEqualTo(PlanStatus.CONFIRMED);
+            assertStock(a, 15, 15, 0, 0);
+            assertStock(b, 10, 10, 0, 0);
+            assertStock(c, 20, 0, 0, 0);
+        } finally {
+            cleanup(List.of(proposal), List.of(a, b, c));
+        }
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void facilityRemovalAllowedBeforeDonorCommitmentButBlockedDuringTransfer() {
+        Site a = site("Recipient", 10, 0, false, true);
+        Site c = site("Donor", 0, 15, false, true);
+        Proposal proposal = propose(10, 0, 0);
+        try {
+            UUID transferId = view(proposal).transfers().getFirst().transferId();
+            approvals.acceptIncomingTransfer(proposal.id(), transferId, a.owner);
+            shelters.updateShelter(c.id, c.owner,
+                    new ShelterRequest("Donor", "Donor", true, false, false));
+            approvals.acceptOutgoingTransfer(proposal.id(), transferId, c.owner, true);
+
+            assertThatThrownBy(() -> shelters.updateShelter(a.id, a.owner,
+                    new ShelterRequest("Recipient", "Recipient", true, false, false)))
+                    .isInstanceOf(InvalidBusinessOperationException.class)
+                    .hasMessageContaining("Facilities are required");
+
+            assertThatThrownBy(() -> shelters.updateShelter(c.id, c.owner,
+                    new ShelterRequest("Donor", "Donor", false, false, false)))
+                    .isInstanceOf(InvalidBusinessOperationException.class)
+                    .hasMessageContaining("Facilities are required");
+            shelters.updateShelter(c.id, c.owner,
+                    new ShelterRequest("Updated donor", "Donor", true, false, false));
+            assertThat(shelters.getShelterById(c.id).hasToilets()).isFalse();
+
+            accept(proposal, a);
+            execution.dispatch(proposal.id(), transferId, c.owner);
+            execution.deliver(proposal.id(), transferId, a.owner);
+            assertThat(view(proposal).status()).isEqualTo(PlanStatus.CONFIRMED);
+        } finally {
+            cleanup(List.of(proposal), List.of(a, c));
+        }
+    }
+
+    @Test
+    @Timeout(30)
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void concurrentCompetingPlansWithIneligibleDonorCannotDoubleAllocateSurplus() throws Exception {
+        // Both plans fit the beds. Only the donor's safe surplus is contested.
+        Site a = site("Recipient A", 20, 0, false, true);
+        Site c = site("Ineligible Donor", 5, 15, false, false);
+        Proposal first = propose(10, 0, 0);
+        Proposal second = propose(10, 0, 0);
+        try {
+            UUID route1 = signIncoming(first, a);
+            UUID route2 = signIncoming(second, a);
+            race(() -> approvals.acceptOutgoingTransfer(first.id(), route1, c.owner, true),
+                    () -> approvals.acceptOutgoingTransfer(second.id(), route2, c.owner, true), "Insufficient transferable blankets");
+            assertThat(view(second).transfers().getFirst().donorAcceptedAt()).isNull();
+            assertThat(stock(a).protectedBeds()).isEqualTo(10);
+            assertStock(c, 15, 0, 0, 10);
+        } finally {
+            cleanup(List.of(first, second), List.of(a, c));
+        }
     }
 
     private record Site(UUID id, UUID owner) {

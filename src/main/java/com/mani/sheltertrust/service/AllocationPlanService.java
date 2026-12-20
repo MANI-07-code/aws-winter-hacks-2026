@@ -204,8 +204,11 @@ public class AllocationPlanService {
     private static PlanningInput input(AssistanceRequest request, List<PlanningStock> stock) {
         var origin = new RoutingLocation(request.getLocation(), request.getLatitude(), request.getLongitude());
         return new PlanningInput(origin, request.getTotalPeople(), request.getWheelchairUsers(),
-                stock.stream().filter(row -> row.getHasWater() && row.getHasToilets())
-                        .map(AllocationPlanService::snapshot).sorted(Comparator.comparing(ShelterSnapshot::id)).toList());
+                stock.stream()
+                        .map(AllocationPlanService::snapshot)
+                        .filter(snapshot -> (snapshot.hasWater() && snapshot.hasToilets())
+                                || snapshot.transferableBlankets() > 0)
+                        .sorted(Comparator.comparing(ShelterSnapshot::id)).toList());
     }
 
     private Result calculate(PlanningInput input) {
