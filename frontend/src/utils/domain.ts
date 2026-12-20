@@ -4,10 +4,15 @@ export const labels: Record<string, string> = {
   PROPOSED: 'Proposed', APPROVED: 'Approved', CONFIRMED: 'Confirmed', SUPERSEDED: 'Superseded',
   INITIATED: 'Ready to dispatch', IN_TRANSIT: 'In transit', DELIVERED: 'Delivered', REJECTED: 'Rejected',
 }
-const utc = new Intl.DateTimeFormat(undefined, {
-  dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC',
+const ist = new Intl.DateTimeFormat('en-US', {
+  dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata',
 })
-export const dateLabel = (value: string) => utc.format(new Date(value)) + ' UTC'
+export function dateLabel(value: string | null | undefined) {
+  // A timestamp without a zone would be interpreted in the browser's local time.
+  if (!value || !/(Z|[+-]\d{2}:\d{2})$/i.test(value)) return 'Unavailable'
+  const instant = Date.parse(value)
+  return Number.isFinite(instant) ? ist.format(instant) + ' IST' : 'Unavailable'
+}
 export function accommodationResult(projected: number, demand: number) {
   if (projected === 0) return 'No suitable accommodation currently available.'
   if (projected === demand) return demand === 1 ? 'The person is included in the accommodation plan.'

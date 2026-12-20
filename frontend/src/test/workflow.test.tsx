@@ -12,7 +12,7 @@ import { emptyLocation, LocationPicker } from '../components/LocationPicker'
 import { checkCounts, draftCounts, NewRequest } from '../pages/outreach/NewRequest'
 import { LocationLink } from '../components/LocationLink'
 import { PlanContent, RoadDistance } from '../pages/outreach/Plan'
-import { coverage, distanceLabel, transferAction } from '../utils/domain'
+import { coverage, dateLabel, distanceLabel, transferAction } from '../utils/domain'
 import type { Extraction, PlanDetails, Profile, Projection, Transfer } from '../types/api'
 
 const originalAdapter = http.defaults.adapter
@@ -318,4 +318,23 @@ describe('Plan and coordinator workflow', () => {
     expect(problem(new AxiosError('sensitive', 'ERR_BAD_RESPONSE', config, undefined, response(config, 'stack trace', 500))).message)
       .not.toContain('stack trace')
   })
+})
+
+describe('IST timestamp labels', () => {
+  it('formats the same instant once regardless of the input offset', () => {
+    for (const value of ['2026-12-20T03:03:00Z', '2026-12-20T08:33:00+05:30', '2026-12-19T22:03:00-05:00']) {
+      expect(dateLabel(value)).toBe('Dec 20, 2026, 8:33 AM IST')
+    }
+  })
+
+  it('rolls over at midnight in India', () => {
+    expect(dateLabel('2026-12-31T18:29:59.999Z')).toBe('Dec 31, 2026, 11:59 PM IST')
+    expect(dateLabel('2026-12-31T18:30:00Z')).toBe('Jan 1, 2027, 12:00 AM IST')
+  })
+
+  it.each([null, undefined, '', 'invalid', '2026-13-40T12:00:00Z', '2026-12-20T03:03:00'])(
+    'shows unavailable for missing or invalid input %s', value => {
+      expect(dateLabel(value)).toBe('Unavailable')
+    },
+  )
 })
