@@ -143,6 +143,6 @@ Capacity depends on coordinator-reported stock and workflow updates. The system 
 
 ## Individual contribution and AI assistance
 
-**Manikandan A** was the sole participant. He researched the winter shelter problem, designed the architecture and business rules, developed the backend and frontend, configured AWS, tested and debugged the system, managed deployment and recorded the demonstration.
+I developed ShelterTrust as a solo participant in AWS Winter Hacks 2026. I was responsible for problem research, system architecture, business requirements, implementation, AWS configuration, testing, deployment and demonstration.
 
-AI-assisted development tools, including OpenAI Codex and Google Antigravity, supported implementation, debugging, test generation and documentation. Manikandan made the design decisions and reviewed and validated the resulting work.
+I primarily used ChatGPT and OpenAI Codex to assist with development, debugging, testing and documentation. I made the architectural decisions, reviewed the implementation and validated the application's workflows.
